@@ -7,8 +7,8 @@ const point = (s) =>
   new T.Vector3(files.indexOf(s[0]) - 3.5, 0, 4.5 - Number(s[1]));
 const mat = (color, roughness = 0.32, metalness = 0.16) =>
   new T.MeshStandardMaterial({ color, roughness, metalness });
-const ivory = mat(0xffeed6, 0.24),
-  ink = mat(0x101c38, 0.23, 0.38);
+const ivory = mat(0xecdac4, 0.24),
+  ink = mat(0x142140, 0.23, 0.38);
 function add(parent, geo, m, x = 0, y = 0, z = 0) {
   const o = new T.Mesh(geo, m);
   o.position.set(x, y, z);
@@ -167,15 +167,17 @@ export function board(onTap) {
     return flat(onTap);
   }
   host.append(renderer.domElement);
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.61;
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(29, 1, 0.1, 80);
   const pmrem = new T.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.75;
-  const light = new T.DirectionalLight(0xfffaff, 2.1);
+  scene.environmentIntensity = 0.56;
+  const light = new T.DirectionalLight(0xfffaff, 1.65);
   light.position.set(-4, 9, 5);
   scene.add(light);
-  const rim = new T.DirectionalLight(0x9acfff, 3);
+  const rim = new T.DirectionalLight(0x9acfff, 2.5);
   rim.position.set(3, 3, -6);
   scene.add(rim);
   add(scene, box(8.52, 0.31, 8.52), mat(0x122959, 0.25, 0.5), 0, -0.245);
@@ -203,7 +205,7 @@ export function board(onTap) {
   for (let i = 0; i < 64; i++) {
     const s = files[i % 8] + (1 + (i >> 3)),
       p = point(s);
-    const base = ((i % 8) + (i >> 3)) % 2 ? 0xc1d4e5 : 0x365985;
+    const base = ((i % 8) + (i >> 3)) % 2 ? 0x91a7be : 0x244475;
     const tile = add(
       scene,
       box(1, 0.04, 1),
@@ -349,7 +351,7 @@ export function board(onTap) {
   };
   const dot = new T.CircleGeometry(0.15, 36),
     ring = new T.RingGeometry(0.39, 0.46, 40),
-    green = new T.MeshBasicMaterial({ color: 0x39ffb3 });
+    green = new T.MeshBasicMaterial({ color: 0x13ff85 });
   function draw(chess, selected, last, move) {
     if (animation) {
       animation.update(1);

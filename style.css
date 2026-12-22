@@ -488,3 +488,10 @@ label {
     padding: 8px 12px;
   }
 }
+dialog .actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+#rank {
+  min-width: 44px;
+}

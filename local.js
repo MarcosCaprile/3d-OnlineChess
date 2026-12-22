@@ -24,4 +24,9 @@ createServer(async (req, res) => {
     res.writeHead(500);
     res.end();
   }
-}).listen(Number(process.env.PORT) || 3000, "0.0.0.0");
+}).listen(
+  Number(process.argv[process.argv.indexOf("--port") + 1]) ||
+    Number(process.env.PORT) ||
+    3000,
+  "0.0.0.0",
+);

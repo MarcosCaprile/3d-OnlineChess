@@ -256,7 +256,9 @@ async function sync(action = "poll", move) {
     return;
   }
   busy = true;
-  const before = game;
+  const before = game,
+    started = Date.now();
+  if (action === "join") search();
   try {
     const d = await request(action, {
       move,
@@ -265,13 +267,14 @@ async function sync(action = "poll", move) {
     });
     account(d.user);
     if (mode === "training" || (before !== game && action === "poll")) return;
+    if (!user && mode === "search") home();
     offline = false;
     if (action === "logout" || !user) {
       if (["online", "search"].includes(mode)) home();
       return;
     }
     if (d.game) {
-      offset = d.now - Date.now();
+      offset = d.now - (started + Date.now()) / 2;
       const g = d.game,
         fresh = g.id !== game?.id;
       if (!fresh && g.revision === game.revision) return;
@@ -293,6 +296,7 @@ async function sync(action = "poll", move) {
       if (mode !== "search") search();
     } else if (mode === "search" || mode === "online") home();
   } catch (e) {
+    if (action === "join") home();
     if (!offline || action !== "poll")
       toast(
         e.message === "Failed to fetch" ? "Verbindung unterbrochen" : e.message,

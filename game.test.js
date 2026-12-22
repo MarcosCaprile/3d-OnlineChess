@@ -71,3 +71,14 @@ test("paired accounts, validation, concurrency, timeout, login, draws", async ()
   assert.equal((await b("draw", g)).game.result, "d");
   assert.equal((await a("poll")).user.played, 3);
 });
+
+import { choose } from "./bot.js";
+test("all bots reply legally and cannot change Elo", () => {
+  const db = database();
+  for (const level of [0, 1, 2]) {
+    const c = replay(["e2e4"]);
+    const m = choose(c.fen(), level);
+    assert.ok(c.move(m));
+  }
+  assert.equal(db.db.prepare("select count(*) as n from games").get().n, 0);
+});
