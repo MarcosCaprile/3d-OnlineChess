@@ -495,3 +495,212 @@ dialog .actions {
 #rank {
   min-width: 44px;
 }
+.formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 6px 0;
+}
+.formats button {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 12px 10px;
+  font-size: clamp(0.85rem, 1.14vw, 1rem);
+  min-height: 50px;
+  border-radius: 12px;
+}
+.formats button b {
+  color: var(--soft);
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+.formats button[aria-pressed="true"] {
+  background: #194248;
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.formats button[aria-pressed="true"] b {
+  color: inherit;
+}
+#skins {
+  width: 100%;
+  color: #c6d6ee;
+  font-size: 1rem;
+}
+.skin {
+  justify-content: start;
+  padding: 5px 16px;
+}
+.skin span {
+  font-size: 30px;
+  text-shadow: 0 1px 2px #000;
+  -webkit-text-stroke: 0.6px #fff9;
+}
+.skin span + span {
+  margin-right: 12px;
+}
+#chatPanel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: fixed;
+  right: 2vw;
+  bottom: 2svh;
+  width: min(380px, 96vw);
+  height: min(580px, 88svh);
+  background: #10223f;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 20px;
+  box-shadow: 0 16px 70px #0008;
+  z-index: 3;
+}
+#messages {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#messages div {
+  padding: 9px 14px;
+  border-radius: 16px;
+  max-width: 85%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.own {
+  align-self: flex-end;
+  background: #1a675d;
+}
+.other {
+  align-self: flex-start;
+  background: #2c4369;
+}
+#quick {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+#quick button {
+  width: auto;
+  padding: 7px 10px;
+  min-height: 40px;
+  font-size: 0.88rem;
+}
+#chatPanel form {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+#chatPanel input {
+  min-width: 0;
+}
+#chat.unread {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+#chat.unread:after {
+  content: "";
+  height: 7px;
+  width: 7px;
+  background: var(--mint);
+  border-radius: 50%;
+}
+#steps {
+  overflow: auto;
+  position: relative;
+  max-height: min(28svh, 260px);
+  min-height: 48px;
+}
+#steps button {
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  min-height: 44px;
+}
+#steps button.current {
+  background: #324e76;
+}
+#steps span,
+.review small {
+  font-size: 0.86rem;
+}
+.review {
+  gap: 10px;
+  padding: 20px;
+}
+.review a {
+  color: inherit;
+}
+#details {
+  min-height: 104px;
+}
+#details strong {
+  font-size: 1.55rem;
+  letter-spacing: -0.03em;
+}
+#quality {
+  font-weight: bold;
+  color: var(--mint);
+}
+#progress {
+  color: var(--soft);
+}
+#ranking {
+  overflow: auto;
+}
+#toast {
+  z-index: 8;
+}
+@media (min-aspect-ratio: 1/1) and (min-width: 761px) {
+  main {
+    grid-template-columns: minmax(0, 1fr) clamp(350px, 37%, 460px);
+  }
+  aside {
+    padding: clamp(20px, 2.1vw, 34px);
+    gap: 12px;
+  }
+  .actions button {
+    font-size: 0.9rem;
+    gap: 5px;
+  }
+}
+@media (max-height: 790px) {
+  .review {
+    gap: 7px;
+  }
+  #steps {
+    max-height: 21svh;
+  }
+  #log {
+    max-height: 15svh;
+  }
+}
+@media (max-width: 600px) {
+  .formats button {
+    font-size: 0.9rem;
+  }
+  #chatPanel:not([hidden]) {
+    height: min(460px, 72svh);
+  }
+  .actions button {
+    font-size: 0.85rem;
+    gap: 4px;
+  }
+  #account span {
+    max-width: 100px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@media (min-width: 950px) {
+  #chatPanel:not([hidden]) {
+    bottom: 3svh;
+    height: min(470px, 64svh);
+  }
+}

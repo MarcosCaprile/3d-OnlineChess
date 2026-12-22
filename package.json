@@ -24,6 +24,7 @@
     "esbuild": "^0.28.2",
     "lucide": "^1.95.0",
     "prettier": "^3.10.3",
+    "stockfish.js": "^10.0.2",
     "three": "^0.188.0"
   },
   "private": true

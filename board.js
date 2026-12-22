@@ -1,3 +1,6 @@
+import { skins } from "./settings.js";
+import { emblem } from "./symbols.js";
+import { impact } from "./effects.js";
 import * as T from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 const host = document.querySelector("#board");
@@ -16,15 +19,24 @@ function add(parent, geo, m, x = 0, y = 0, z = 0) {
   return o;
 }
 const box = (x, y, z) => new T.BoxGeometry(x, y, z);
-function model(type, color) {
+function model(type, color, skin) {
   const g = new T.Group(),
-    m = color === "w" ? ivory : ink;
+    m = skin
+      ? mat(
+          skins[skin][color],
+          skin === 3 ? 0.16 : 0.26,
+          skin === 2 ? 0.55 : 0.22,
+        )
+      : color === "w"
+        ? ivory
+        : ink;
+  if (skin === 1 || skin === 3) m.flatShading = true;
   function lathe(profile) {
     add(
       g,
       new T.LatheGeometry(
         profile.map(([r, y]) => new T.Vector2(r, y)),
-        40,
+        skins[skin].sides,
       ),
       m,
     );
@@ -157,6 +169,18 @@ function model(type, color) {
     }
   }
   if (type === "p") g.scale.setScalar(0.85);
+  if (skin === 2 || skin === 4) {
+    const trim = mat(skin === 2 ? 0xffba39 : 0xbd84ff, 0.18, 0.52);
+    for (const y of [0.14, 0.21]) {
+      add(
+        g,
+        new T.TorusGeometry(y === 0.14 ? 0.319 : 0.307, 0.021, 8, 36),
+        trim,
+        0,
+        y,
+      ).rotation.x = Math.PI / 2;
+    }
+  }
   return g;
 }
 export function board(onTap) {
@@ -255,6 +279,8 @@ export function board(onTap) {
     camera.position.copy(dir).multiplyScalar(distance).add(center);
     camera.updateMatrixWorld();
   }
+  const burst = impact(scene);
+  let palette = { w: 0, b: 0 };
   function paint() {
     cancelAnimationFrame(frame);
     const now = performance.now();
@@ -271,6 +297,11 @@ export function board(onTap) {
       if (t === 1) animation = null;
     }
     position();
+    for (const obj of Object.values(pieces)) {
+      obj.children[0].visible = angle < 1.28;
+      obj.children[1].visible = angle < 1.28;
+      obj.children[2].visible = angle >= 1.28;
+    }
     renderer.render(scene, camera);
     if (animation || transition) frame = requestAnimationFrame(paint);
   }
@@ -340,7 +371,12 @@ export function board(onTap) {
       camera,
     );
     const hit = ray.intersectObjects(
-      [...Object.values(pieces), ...Object.values(squares)],
+      [
+        ...Object.values(pieces).flatMap((p) =>
+          p.children.filter((x) => x.visible && x !== p.children[1]),
+        ),
+        ...Object.values(squares),
+      ],
       true,
     )[0];
     if (hit) {
@@ -380,10 +416,11 @@ export function board(onTap) {
     }
     for (const p of chess.board().flat().filter(Boolean)) {
       const s = p.square,
-        k = p.color + p.type;
+        skin = palette[p.color],
+        k = p.color + p.type + skin;
       if (!models[k]) {
         const group = new T.Group();
-        group.add(model(p.type, p.color));
+        group.add(model(p.type, p.color, skin));
         add(
           group,
           new T.PlaneGeometry(1.23, 1.23),
@@ -391,6 +428,10 @@ export function board(onTap) {
           0,
           0.005,
         ).rotation.x = -Math.PI / 2;
+        const symbol = emblem(p.type, p.color, skins[skin][p.color]);
+        symbol.position.y = 0.12;
+        symbol.scale.setScalar(0.98);
+        group.add(symbol);
         models[k] = group;
       }
       const obj = models[k].clone();
@@ -427,31 +468,38 @@ export function board(onTap) {
       if (victim) scene.add(victim);
       animation = {
         start: performance.now(),
-        duration: move.piece === "n" ? 510 : 365,
-        update(t) {
+        duration: victim ? 660 : move.piece === "n" ? 510 : 365,
+        update(progress) {
+          const t = victim ? Math.min(1, progress * 1.65) : progress;
           for (const [obj, a, b, h] of motions) {
             obj.position.lerpVectors(a, b, t * t * (3 - 2 * t));
             obj.position.y = h * Math.sin(t * Math.PI);
             obj.rotation.z = (b.x - a.x) * 0.036 * Math.sin(2 * t * Math.PI);
           }
-          if (victim) {
-            victim.scale.setScalar(Math.max(0, 1 - t * t * 1.6));
-            victim.position.y = -t * t;
-            if (t === 1) scene.remove(victim);
-          }
+          if (victim) burst(victim, progress);
         },
       };
     }
     paint();
   }
-  return { draw, view };
+  return {
+    draw,
+    view,
+    skins(w, b) {
+      palette = { w, b };
+    },
+  };
 }
 function flat(onTap) {
-  let reverse = false;
+  let reverse = false,
+    palette = { w: 0, b: 0 };
   host.classList.add("flat");
   host.innerHTML = "<div></div>";
   const grid = host.firstChild;
   return {
+    skins(w, b) {
+      palette = { w, b };
+    },
     view(mode, black) {
       reverse = mode === "flip" ? !reverse : (black ?? reverse);
       grid.style.transform = reverse ? "rotate(180deg)" : "";
@@ -477,7 +525,7 @@ function flat(onTap) {
                 : ((i % 8) + (i >> 3)) % 2
                   ? "#5374a3"
                   : "#d6e5f2";
-        b.style.color = p?.color === "w" ? "ivory" : "#081334";
+        b.style.color = p ? skins[palette[p.color]][p.color] : "";
         b.textContent = p ? "♚♛♜♝♞♟"["kqrbnp".indexOf(p.type)] : "";
         b.onclick = () => onTap(sq);
         grid.append(b);

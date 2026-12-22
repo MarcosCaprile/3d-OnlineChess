@@ -1,3 +1,6 @@
+import { formats, skins } from "./settings.js";
+import { chat } from "./chat.js";
+import { review } from "./review.js";
 import { board } from "./board.js";
 import { replay, outcome, timeout } from "./rules.js";
 import { choose } from "./bot.js";
@@ -17,6 +20,9 @@ import {
   Handshake,
   Crown,
   Minus,
+  Link2,
+  Palette,
+  MessageCircle,
 } from "lucide";
 const $ = (s) => document.querySelector(s),
   panel = $("aside"),
@@ -38,6 +44,9 @@ const icons = () =>
       Handshake,
       Crown,
       Minus,
+      Link2,
+      Palette,
+      MessageCircle,
     },
   });
 const icon = (n) => '<i data-lucide="' + n + '"></i>';
@@ -89,29 +98,186 @@ function render(html, style = "") {
   panel.innerHTML = html;
   icons();
 }
+let format = localStorage.format;
+if (!Object.hasOwn(formats, format)) format = "rapid";
+let skin = Number(localStorage.skin) || 0;
+if (!skins[skin]) skin = 0;
+let code = new URLSearchParams(location.search).get("invite"),
+  waitingCode = null;
+const talk = chat(async (body) => {
+  try {
+    await request("chat", { id: game.id, body });
+    sync();
+    return true;
+  } catch (e) {
+    toast(e.message);
+    return false;
+  }
+});
+function selectModes(current) {
+  return (
+    '<div class="formats">' +
+    Object.entries(formats)
+      .map(
+        ([k, f]) =>
+          '<button data-format="' +
+          k +
+          '" aria-pressed="' +
+          (k === current) +
+          '"><span>' +
+          f.label +
+          "</span><b>" +
+          f.short +
+          "</b></button>",
+      )
+      .join("") +
+    "</div>"
+  );
+}
+function bindModes(root, change) {
+  root
+    .querySelectorAll("[data-format]")
+    .forEach((b) => (b.onclick = () => change(b.dataset.format)));
+}
+function formatLabel(f = format) {
+  return formats[f].label + " · " + formats[f].short;
+}
+function clearCode() {
+  code = null;
+  window.history.replaceState(null, "", "/");
+}
+function authorize(action) {
+  if (user) sync(action);
+  else auth(false, action);
+}
+function chooseSkin() {
+  modal(
+    "Figuren wählen",
+    skins
+      .map((s, i) =>
+        btn(
+          "skin" + i,
+          '<span style="color:' +
+            s.w +
+            '">♞</span><span style="color:' +
+            s.b +
+            '">♞</span>' +
+            s.name +
+            (i === skin ? " ✓" : ""),
+          "skin",
+        ),
+      )
+      .join("") +
+      "<p>Jedes Set enthält eine helle und eine dunkle Variante.</p>",
+  );
+  skins.forEach((s, i) =>
+    click("skin" + i, () => {
+      skin = i;
+      localStorage.skin = i;
+      dialog.close();
+      home();
+    }),
+  );
+}
 function home() {
   clearTimeout(timer);
+  talk.close();
   mode = "home";
   game = null;
   selected = last = null;
   c = replay([]);
   color = "w";
+  waitingCode = null;
+  display.skins(skin, skin);
   display.draw(c);
   display.view("home", false);
+  if (code) return preview();
   render(
-    '<h1>Partie starten</h1><div class="time">' +
-      icon("clock-3") +
-      "10 min pro Spieler</div>" +
+    "<h1>Partie starten</h1>" +
+      selectModes(format) +
       btn("online", "Online spielen", "primary large", "globe-2") +
-      btn("bots", "Gegen Bots", "large", "bot"),
+      btn("invite", "Freunde einladen", "", "link-2") +
+      btn("bots", "Gegen Bots", "", "bot") +
+      btn("skins", "Figuren · " + skins[skin].name, "link", "palette"),
   );
-  click("online", () => (user ? sync("join") : auth(false, true)));
+  bindModes(panel, (f) => {
+    format = f;
+    localStorage.format = f;
+    account(user);
+    panel
+      .querySelectorAll("[data-format]")
+      .forEach((b) =>
+        b.setAttribute("aria-pressed", String(b.dataset.format === f)),
+      );
+  });
+  click("skins", chooseSkin);
+  click("online", () => authorize("join"));
+  click("invite", () => authorize("invite"));
   click("bots", botsMenu);
+}
+async function preview() {
+  const original = code;
+  render("<h2>Einladung laden …</h2>");
+  try {
+    const { host } = await request("preview", { invite: code });
+    if (code !== original || mode !== "home") return;
+    format = host.format;
+    account(user);
+    render(
+      "<h1>Herausforderung</h1><h2>" +
+        host.name +
+        "</h2><p>" +
+        formatLabel() +
+        " · Ohne Elo</p>" +
+        btn("acceptInvite", "Einladung annehmen", "primary") +
+        btn("skins", "Figuren · " + skins[skin].name, "link", "palette") +
+        btn("dismiss", "Zurück", "link"),
+    );
+    click("skins", chooseSkin);
+    click("acceptInvite", () => authorize("acceptInvite"));
+  } catch (e) {
+    if (mode !== "home") return;
+    render("<p>" + e.message + "</p>" + btn("dismiss", "Zurück"));
+  }
+  click("dismiss", () => {
+    clearCode();
+    home();
+  });
+}
+function waiting(token) {
+  mode = "waiting";
+  waitingCode = token;
+  const url = location.origin + "/?invite=" + token;
+  render(
+    "<h2>Freunde einladen</h2><p>" +
+      formatLabel() +
+      ' · Ohne Elo</p><p>Die Partie startet, sobald jemand den Link annimmt. Der Link gilt 30 Minuten.</p><input readonly id="url" aria-label="Einladungslink">' +
+      btn("copy", "Link kopieren", "primary", "link-2") +
+      (navigator.share ? btn("share", "Teilen") : "") +
+      btn("cancel", "Einladung zurückziehen", "link"),
+  );
+  $("#url").value = url;
+  click("copy", async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      $("#copy").textContent = "Link kopiert";
+    } catch {
+      $("#url").select();
+      toast("Link zum Kopieren markiert");
+    }
+  });
+  if ($("#share"))
+    click("share", () =>
+      navigator.share({ title: "Rochade", url }).catch(() => {}),
+    );
+  click("cancel", () => sync("cancel"));
 }
 function botsMenu() {
   mode = "bots";
   render(
-    "<h1>Gegen Bots</h1><p>10 Minuten · Ohne Elo</p>" +
+    "<h1>Gegen Bots</h1><p>" +
+      formatLabel() +
+      " · Ohne Elo</p>" +
       bots
         .map((n, i) =>
           btn(
@@ -143,8 +309,9 @@ function startBot(i) {
   game = {
     w: user?.name || "Du",
     b: bots[i],
-    wt: 600000,
-    bt: 600000,
+    format,
+    wt: formats[format].time,
+    bt: formats[format].time,
     stamp: Date.now(),
     moves: [],
   };
@@ -166,7 +333,7 @@ async function request(action, data = {}) {
 function account(u) {
   user = u;
   $("#account span").textContent = user
-    ? user.name + " · " + user.rating
+    ? user.name + " · " + user.ratings[format].rating
     : "Anmelden";
 }
 function auth(register = false, join = false) {
@@ -184,7 +351,7 @@ function auth(register = false, join = false) {
       ),
   );
   click("switch", () => auth(!register, join));
-  $("form").onsubmit = async (e) => {
+  dialog.querySelector("form").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     f.querySelector("button").disabled = true;
@@ -194,7 +361,7 @@ function auth(register = false, join = false) {
         password: f.password.value,
       });
       dialog.close();
-      await sync(join ? "join" : "poll");
+      await sync(join || "poll");
     } catch (e) {
       f.querySelector(".error").textContent = e.message;
     } finally {
@@ -206,46 +373,59 @@ click("account", () => {
   if (!user) return auth();
   modal(
     user.name,
-    "<h2>" +
-      user.rating +
-      " Elo</h2><p>" +
-      user.played +
-      " gewertete Partien</p>" +
-      btn("logout", "Abmelden"),
+    Object.entries(user.ratings)
+      .map(
+        ([k, v]) =>
+          '<div class="row"><span>' +
+          formats[k].label +
+          "<small> · " +
+          v.played +
+          " Partien</small></span><b>" +
+          v.rating +
+          " Elo</b></div>",
+      )
+      .join("") + btn("logout", "Abmelden"),
   );
   click("logout", async () => {
     dialog.close();
     await sync("logout");
   });
 });
-click("rank", async () => {
-  modal("Rangliste", '<p id="ranking">Wird geladen …</p>');
+click("rank", () => ranking(format));
+async function ranking(f) {
+  modal(
+    "Rangliste",
+    selectModes(f) + '<div class="stack" id="ranking">Wird geladen …</div>',
+  );
+  bindModes(dialog, ranking);
+  const target = $("#ranking");
   try {
-    const { list } = await request("rank");
-    if ($("#ranking"))
-      $("#ranking").outerHTML =
-        list
-          .map(
-            (u, i) =>
-              '<div class="row"><span>' +
-              (i + 1) +
-              ". " +
-              u.name +
-              "</span><b>" +
-              u.rating +
-              " Elo</b></div>",
-          )
-          .join("") || "<p>Noch keine gewerteten Partien. Spiel die erste!</p>";
+    const { list } = await request("rank", { format: f });
+    target.innerHTML =
+      list
+        .map(
+          (u, i) =>
+            '<div class="row"><span>' +
+            (i + 1) +
+            ". " +
+            u.name +
+            "</span><b>" +
+            u.rating +
+            " Elo</b></div>",
+        )
+        .join("") || "<p>Noch keine gewerteten Partien in diesem Modus.</p>";
   } catch (e) {
-    if ($("#ranking")) $("#ranking").textContent = e.message;
+    target.textContent = e.message;
   }
-});
+}
 for (const id of ["reset", "top", "flip"])
   click(id, () => display.view(id, color === "b"));
 function search() {
   mode = "search";
   render(
-    '<div class="spin"></div><h1>Gegner gesucht</h1><p>10 Minuten · Gewertet</p>' +
+    '<div class="spin"></div><h1>Gegner gesucht</h1><p>' +
+      formatLabel() +
+      " · Gewertet</p>" +
       btn("cancel", "Suche abbrechen"),
   );
   click("cancel", () => sync("cancel"));
@@ -261,19 +441,26 @@ async function sync(action = "poll", move) {
   if (action === "join") search();
   try {
     const d = await request(action, {
+      format,
+      skin,
+      invite: code,
       move,
       id: before?.id,
       revision: before?.revision,
     });
+    if (d.game || d.searching || (d.invitation && !code))
+      format = d.game?.format || d.format;
     account(d.user);
     if (mode === "training" || (before !== game && action === "poll")) return;
     if (!user && mode === "search") home();
     offline = false;
     if (action === "logout" || !user) {
-      if (["online", "search"].includes(mode)) home();
+      if (["online", "waiting", "search"].includes(mode)) home();
       return;
     }
     if (d.game) {
+      if (code) clearCode();
+      talk.update(d.game, user.name);
       offset = d.now - (started + Date.now()) / 2;
       const g = d.game,
         fresh = g.id !== game?.id;
@@ -289,12 +476,18 @@ async function sync(action = "poll", move) {
         dialog.close();
         display.view("reset", color === "b");
       }
+      display.skins(game.ws, game.bs);
       display.draw(c, null, last, animate ? last : null);
       if (g.result) finish(g.result, g.reason);
       else playing();
+    } else if (d.invitation && (!code || code === d.invitation)) {
+      if (code) clearCode();
+      if (mode !== "waiting" || waitingCode !== d.invitation)
+        waiting(d.invitation);
     } else if (d.searching) {
       if (mode !== "search") search();
-    } else if (mode === "search" || mode === "online") home();
+    } else if (mode === "search" || mode === "waiting" || mode === "online")
+      home();
   } catch (e) {
     if (action === "join") home();
     if (!offline || action !== "poll")
@@ -326,7 +519,12 @@ function playing() {
     (c.inCheck() ? "Schach! " : "") +
     (c.turn() === color ? "Du bist am Zug" : game[opponent] + " ist am Zug");
   render(
-    player(opponent) +
+    '<div class="row"><b>' +
+      formatLabel() +
+      "</b><small>" +
+      (game.rated ? "Gewertet" : "Ohne Elo") +
+      "</small></div>" +
+      player(opponent) +
       '<div class="moves"><div class="row"><b>' +
       status +
       '</b></div><div id="log">' +
@@ -348,6 +546,7 @@ function playing() {
           "</div>"
         : "") +
       '<div class="actions">' +
+      (game.id ? btn("chat", "Chat", "", "message-circle") : "") +
       (game.id && !offer
         ? btn("draw", game.offer ? "Angeboten" : "Remis", "", "handshake")
         : "") +
@@ -355,6 +554,7 @@ function playing() {
       "</div>",
     "play",
   );
+  if (game.id) talk.update(game, user.name);
   $("#log").scrollTop = 99999;
   if (offer) {
     click("accept", () => sync("draw"));
@@ -381,6 +581,7 @@ function playing() {
   tick();
 }
 function left(s) {
+  if (game.format === "unlimited") return Infinity;
   return (
     game[s + "t"] -
     (c.turn() === s ? Math.max(0, Date.now() + offset - game.stamp) : 0)
@@ -389,6 +590,10 @@ function left(s) {
 function tick() {
   if (!["training", "online"].includes(mode)) return;
   for (const s of ["w", "b"]) {
+    if (game.format === "unlimited") {
+      $("#" + s).textContent = "∞";
+      continue;
+    }
     const seconds = Math.max(0, Math.ceil(left(s) / 1000));
     $("#" + s).textContent = [Math.floor(seconds / 60), seconds % 60]
       .map((n) => String(n).padStart(2, "0"))
@@ -398,6 +603,7 @@ function tick() {
   if (left(c.turn()) <= 0 && mode === "training") finish(...timeout(c));
 }
 function finish(result, reason) {
+  talk.close();
   dialog.close();
   clearTimeout(timer);
   mode = "result";
@@ -409,17 +615,28 @@ function finish(result, reason) {
       "</h1><p>" +
       reason +
       "</p>" +
-      (game.id
+      (game.rated
         ? "<h2>" +
-          user.rating +
+          user.ratings[game.format].rating +
           " Elo (" +
           (delta > 0 ? "+" : "") +
           delta +
           ")</h2>"
-        : "<p>Training · Ohne Elo</p>") +
-      btn("again", "Neue Partie", "primary large"),
+        : "<p>" + formatLabel() + " · Ohne Elo</p>") +
+      (last
+        ? btn("review", "Partieanalyse", "primary large")
+        : "<p>Keine Züge zur Analyse.</p>") +
+      btn("again", "Neue Partie", last ? "" : "primary large"),
     "result",
   );
+  if (last)
+    click("review", () => {
+      mode = "review";
+      review(panel, display, c.history({ verbose: true }), () => {
+        display.draw(c, null, last);
+        finish(result, reason);
+      });
+    });
   click("again", home);
 }
 function tap(s) {
@@ -482,8 +699,16 @@ home();
 sync();
 setInterval(tick, 200);
 setInterval(() => {
-  if (mode === "search" || mode === "online") sync();
-}, 1100);
+  if (
+    (mode === "search" || mode === "waiting" || mode === "online") &&
+    !document.hidden
+  )
+    sync();
+}, 700);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && ["search", "online", "home"].includes(mode)) sync();
+  if (
+    !document.hidden &&
+    ["search", "online", "waiting", "home"].includes(mode)
+  )
+    sync();
 });

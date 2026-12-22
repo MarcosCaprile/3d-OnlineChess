@@ -11,6 +11,18 @@ const bundle = await build({
   write: false,
 });
 const assets = {
+  "/stockfish.wasm.js": [
+    "text/javascript",
+    readFileSync("node_modules/stockfish.js/stockfish.wasm.js", "utf8"),
+  ],
+  "/stockfish.wasm": [
+    "application/wasm",
+    readFileSync("node_modules/stockfish.js/stockfish.wasm", "base64"),
+  ],
+  "/stockfish-license": [
+    "text/plain",
+    readFileSync("node_modules/stockfish.js/Copying.txt", "utf8"),
+  ],
   "/": ["text/html; charset=utf-8", readFileSync("index.html", "utf8")],
   "/app.js": ["text/javascript", bundle.outputFiles[0].text],
   "/style.css": ["text/css", readFileSync("style.css", "utf8")],

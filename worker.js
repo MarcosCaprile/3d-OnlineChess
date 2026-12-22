@@ -7,7 +7,7 @@ export default {
     if (!asset) return new Response("Nicht gefunden", { status: 404 });
     const [type, data] = asset;
     return new Response(
-      path === "/font.woff2"
+      path === "/font.woff2" || path === "/stockfish.wasm"
         ? Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
         : data,
       {

@@ -82,3 +82,72 @@ test("all bots reply legally and cannot change Elo", () => {
   }
   assert.equal(db.db.prepare("select count(*) as n from games").get().n, 0);
 });
+test("private links, chat, skin, matchmaking and independent ratings", async () => {
+  const db = database();
+  function player(name) {
+    let cookie = "";
+    return async (action, data = {}) => {
+      const r = await api(
+        new Request("https://test/api", {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            name,
+            password: "test-password",
+            action,
+            ...data,
+          }),
+        }),
+        db,
+      );
+      cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+      return r.json();
+    };
+  }
+  const a = player("TestA"),
+    b = player("TestB"),
+    c = player("TestC");
+  for (const p of [a, b, c]) await p("register");
+  const { invitation: invite } = await a("invite", {
+    format: "unlimited",
+    skin: 2,
+  });
+  assert.ok(invite);
+  assert.ok((await a("acceptInvite", { invite })).error);
+  assert.equal((await b("preview", { invite })).host.format, "unlimited");
+  assert.ok((await c("join", { format: "unlimited" })).searching);
+  const { game } = await b("acceptInvite", { invite, skin: 2 });
+  assert.equal(game.ws, 2);
+  assert.equal(game.bs, 2);
+  assert.equal(game.rated, 0);
+  assert.ok((await c("acceptInvite", { invite })).error);
+  const { id, revision } = game;
+  await b("chat", { id, body: "<script>Hallo</script>" });
+  assert.equal(
+    (await a("poll", { id })).game.chat[0].body,
+    "<script>Hallo</script>",
+  );
+  assert.ok(!(await c("poll", { id })).game);
+  db.db.exec("UPDATE games SET stamp=0");
+  assert.equal((await a("poll", { id })).game.result, null);
+  await b("resign", { id, revision });
+  assert.equal((await a("poll")).user.ratings.unlimited.played, 0);
+  assert.equal(db.db.prepare("select count(*) n from messages").get().n, 0);
+  await c("cancel");
+  for (const [format, ms] of [
+    ["bullet", 60000],
+    ["blitz", 300000],
+    ["unlimited", 0],
+  ]) {
+    await a("join", { format });
+    assert.ok((await b("join", { format: "rapid" })).searching);
+    const g = (await b("join", { format })).game;
+    assert.equal(g.wt, ms);
+    await b("resign", { id: g.id, revision: g.revision });
+    assert.equal((await a("rank", { format })).list[0].rating, 1216);
+    assert.equal((await a("poll")).user.ratings.rapid.rating, 1200);
+  }
+  const token = (await a("invite")).invitation;
+  await a("cancel");
+  assert.ok((await b("acceptInvite", { invite: token })).error);
+});

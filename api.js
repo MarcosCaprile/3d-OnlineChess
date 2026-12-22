@@ -1,3 +1,4 @@
+import { formats, skins } from "./settings.js";
 import { replay, outcome, timeout, elo } from "./rules.js";
 const random = () => crypto.randomUUID();
 const bytes = (s) => new TextEncoder().encode(s);
@@ -48,7 +49,18 @@ export async function api(req, db) {
     return fail("Ungültige Anfrage");
   const raw = await req.text();
   if (raw.length > 1500) return fail("Anfrage zu groß");
-  const { action, name, password, id, revision, move } = JSON.parse(raw);
+  const {
+    action,
+    name,
+    password,
+    id,
+    revision,
+    move,
+    format = "rapid",
+    skin = 0,
+    invite,
+    body,
+  } = JSON.parse(raw);
   const sid =
     req.headers.get("cookie")?.match(/(?:^|; *)rochade=([a-f0-9-]+)/)?.[1] ||
     "";
@@ -99,67 +111,170 @@ export async function api(req, db) {
     ]);
     return send({ ok: true }, cookie(token, 2592000));
   }
-  if (action === "rank")
+
+  if (
+    typeof format !== "string" ||
+    !Object.hasOwn(formats, format) ||
+    !Number.isInteger(skin) ||
+    !skins[skin]
+  )
+    return fail("Ungültige Spielauswahl");
+  const prefix = (f) => (f === "rapid" ? "" : f + "_");
+  if (action === "rank") {
+    const col = prefix(format);
     return send({
       list: (
         await q(
-          "SELECT name,rating,played FROM players WHERE played>0 ORDER BY rating DESC,played DESC LIMIT 50",
+          "SELECT name," +
+            col +
+            "rating AS rating," +
+            col +
+            "played AS played FROM players WHERE " +
+            col +
+            "played>0 ORDER BY rating DESC,played DESC LIMIT 50",
         ).all()
       ).results,
     });
+  }
+  if (action === "preview") {
+    const host =
+      typeof invite === "string" &&
+      (await q(
+        "SELECT name,format FROM players WHERE invite=? AND expiry>?",
+        invite,
+        now,
+      ).first());
+    return host
+      ? send({ host })
+      : fail("Einladung abgelaufen oder bereits verwendet.");
+  }
   const u = await q(
-    "SELECT p.name,rating,played,queued FROM sessions s JOIN players p ON p.name=s.name WHERE token=? AND expires>?",
+    "SELECT p.* FROM sessions s JOIN players p ON p.name=s.name WHERE token=? AND expires>?",
     sid,
     now,
   ).first();
   if (!u) return send({ user: null });
   const me = u.name;
+  const active = "SELECT * FROM games WHERE (w=? OR b=?) AND result IS NULL";
   if (action === "logout" || action === "cancel") {
-    await q("UPDATE players SET queued=0 WHERE name=?", me).run();
+    await q("UPDATE players SET queued=0,invite=NULL WHERE name=?", me).run();
     u.queued = 0;
+    u.invite = null;
     if (action === "logout") {
       await q("DELETE FROM sessions WHERE token=?", sid).run();
       return send({ user: null }, cookie("", 0));
     }
   }
-  const active = "SELECT * FROM games WHERE (w=? OR b=?) AND result IS NULL";
   let g = await q(active, me, me).first();
+  if (!g && action === "invite") {
+    const code = random();
+    await q(
+      "UPDATE players SET queued=0,format=?,skin=?,invite=?,expiry=? WHERE name=? AND NOT EXISTS (" +
+        active +
+        ")",
+      format,
+      skin,
+      code,
+      now + 1800000,
+      me,
+      me,
+      me,
+    ).run();
+    Object.assign(u, await q("SELECT * FROM players WHERE name=?", me).first());
+  }
+  const direct = action === "acceptInvite";
   if (
     !g &&
-    (action === "join" || (action === "poll" && u.queued > now - 15000))
+    (direct ||
+      action === "join" ||
+      (action === "poll" && u.queued > now - 15000))
   ) {
-    const other = await q(
-      "SELECT name FROM players WHERE queued>? AND name<>? ORDER BY abs(rating-?),queued LIMIT 1",
-      now - 15000,
-      me,
-      u.rating,
-    ).first();
-    const tasks = [
-      q(
-        "UPDATE players SET queued=? WHERE name=? AND NOT EXISTS (" +
-          active +
-          ")",
+    let f = action === "poll" ? u.format : format;
+    let other;
+    if (direct) {
+      if (typeof invite !== "string") return fail("Einladung fehlt.");
+      other = await q(
+        "SELECT name,format FROM players WHERE invite=? AND expiry>?",
+        invite,
         now,
+      ).first();
+      if (!other) return fail("Diese Einladung ist nicht mehr gültig.");
+      if (other.name === me)
+        return fail("Öffne diesen Link mit einem anderen Konto.");
+      f = other.format;
+    }
+    const col = prefix(f),
+      ms = formats[f].time;
+    if (!direct)
+      other = await q(
+        "SELECT name FROM players WHERE queued>? AND name<>? AND format=? ORDER BY abs(" +
+          col +
+          "rating-?),queued LIMIT 1",
+        now - 15000,
         me,
-        me,
-        me,
-      ),
-    ];
+        f,
+        u[col + "rating"],
+      ).first();
+    const tasks = [];
+    if (!direct)
+      tasks.push(
+        action === "poll"
+          ? q(
+              "UPDATE players SET queued=? WHERE name=? AND queued=? AND format=?",
+              now,
+              me,
+              u.queued,
+              f,
+            )
+          : q(
+              "UPDATE players SET queued=?,invite=NULL,format=?,skin=? WHERE name=? AND NOT EXISTS (" +
+                active +
+                ")",
+              now,
+              f,
+              skin,
+              me,
+              me,
+              me,
+            ),
+      );
     if (other) {
       const [w, b] = Math.random() < 0.5 ? [me, other.name] : [other.name, me];
       const gid = random();
+      const guard = direct
+        ? "EXISTS (SELECT 1 FROM players WHERE name=? AND invite=? AND expiry>?) AND NOT EXISTS (" +
+          active +
+          ") AND NOT EXISTS (" +
+          active +
+          ")"
+        : "a.queued>? AND b.queued>? AND a.format=? AND b.format=?";
+      const args = direct
+        ? [other.name, invite, now, w, w, b, b]
+        : [now - 15000, now - 15000, f, f];
       tasks.push(
         q(
-          "INSERT INTO games(id,w,b,wr,br,stamp) SELECT ?,a.name,b.name,a.rating,b.rating,? FROM players a,players b WHERE a.name=? AND b.name=? AND a.queued>? AND b.queued>?",
+          "INSERT INTO games(id,w,b,wr,br,stamp,wt,bt,format,rated,ws,bs) SELECT ?,a.name,b.name,a." +
+            col +
+            "rating,b." +
+            col +
+            "rating,?,?,?,?,?,CASE WHEN a.name=? THEN ? ELSE a.skin END,CASE WHEN b.name=? THEN ? ELSE b.skin END FROM players a,players b WHERE a.name=? AND b.name=? AND " +
+            guard,
           gid,
           now,
+          ms,
+          ms,
+          f,
+          direct ? 0 : 1,
+          direct ? me : "",
+          skin,
+          direct ? me : "",
+          skin,
           w,
           b,
-          now - 15000,
-          now - 15000,
+          ...args,
         ),
         q(
-          "UPDATE players SET queued=0 WHERE name IN (?,?) AND EXISTS(SELECT 1 FROM games WHERE id=?)",
+          "UPDATE players SET queued=0,invite=NULL WHERE name IN (?,?) AND EXISTS(SELECT 1 FROM games WHERE id=?)",
           w,
           b,
           gid,
@@ -168,7 +283,12 @@ export async function api(req, db) {
     }
     await db.batch(tasks);
     g = await q(active, me, me).first();
-    u.queued = now;
+    if (direct && !g) return fail("Die Einladung ist nicht mehr verfügbar.");
+    if (!g)
+      Object.assign(
+        u,
+        await q("SELECT * FROM players WHERE name=?", me).first(),
+      );
   }
   if (!g && id)
     g = await q(
@@ -186,7 +306,7 @@ export async function api(req, db) {
     const remaining = g[key] - Math.max(0, now - g.stamp);
     let end,
       changed = false;
-    if (remaining <= 0) {
+    if (g.format !== "unlimited" && remaining <= 0) {
       g[key] = 0;
       end = timeout(replay(moves));
     } else if (g.id === id && g.revision === revision) {
@@ -217,7 +337,7 @@ export async function api(req, db) {
         }
         moves.push(move);
         g.moves = JSON.stringify(moves);
-        g[key] = remaining;
+        if (g.format !== "unlimited") g[key] = remaining;
         g.stamp = now;
         if (g.offer === opp) g.offer = null;
         end = outcome(c);
@@ -226,7 +346,7 @@ export async function api(req, db) {
     }
     if (end || changed) {
       const tag = random(),
-        delta = end ? elo(g.wr, g.br, end[0]) : null;
+        delta = end && g.rated ? elo(g.wr, g.br, end[0]) : null;
       const ops = [
         q(
           "UPDATE games SET wt=?,bt=?,stamp=?,moves=?,offer=?,result=?,reason=?,delta=?,finish=?,revision=revision+1 WHERE id=? AND revision=? AND result IS NULL",
@@ -243,10 +363,20 @@ export async function api(req, db) {
           g.revision,
         ),
       ];
-      if (end)
+      const col = prefix(g.format);
+      if (end) ops.push(q("DELETE FROM messages WHERE game=?", g.id));
+      if (end && g.rated)
         ops.push(
           q(
-            "UPDATE players SET rating=rating+CASE WHEN name=? THEN ? ELSE -? END,played=played+1 WHERE name IN (?,?) AND EXISTS(SELECT 1 FROM games WHERE id=? AND finish=?)",
+            "UPDATE players SET " +
+              col +
+              "rating=" +
+              col +
+              "rating+CASE WHEN name=? THEN ? ELSE -? END," +
+              col +
+              "played=" +
+              col +
+              "played+1 WHERE name IN (?,?) AND EXISTS(SELECT 1 FROM games WHERE id=? AND finish=?)",
             g.w,
             delta,
             delta,
@@ -260,13 +390,55 @@ export async function api(req, db) {
       g = await q("SELECT * FROM games WHERE id=?", g.id).first();
       Object.assign(
         u,
-        await q("SELECT rating,played FROM players WHERE name=?", me).first(),
+        await q("SELECT * FROM players WHERE name=?", me).first(),
       );
     }
   }
+
   if (g) {
     g.moves = JSON.parse(g.moves);
     delete g.finish;
+    if (!g.result) {
+      if (action === "chat" && g.id === id) {
+        if (typeof body !== "string" || !body.trim() || body.length > 200)
+          return fail("Bitte 1 bis 200 Zeichen eingeben.");
+        const sent = await q(
+          "INSERT INTO messages(game,sender,body,stamp) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM games WHERE id=? AND result IS NULL) AND NOT EXISTS(SELECT 1 FROM messages WHERE game=? AND sender=? AND stamp>?) RETURNING seq",
+          g.id,
+          me,
+          body.trim(),
+          now,
+          g.id,
+          g.id,
+          me,
+          now - 900,
+        ).first();
+        if (!sent) return fail("Bitte kurz warten.");
+        await q(
+          "DELETE FROM messages WHERE game=? AND seq < ?",
+          g.id,
+          sent.seq - 100,
+        ).run();
+      }
+      g.chat = (
+        await q(
+          "SELECT seq,sender,body FROM messages WHERE game=? ORDER BY seq DESC LIMIT 50",
+          g.id,
+        ).all()
+      ).results.reverse();
+    }
   }
-  return send({ user: u, searching: !g && u.queued > now - 15000, game: g });
+  const ratings = Object.fromEntries(
+    Object.keys(formats).map((f) => [
+      f,
+      { rating: u[prefix(f) + "rating"], played: u[prefix(f) + "played"] },
+    ]),
+  );
+  return send({
+    user: { name: me, rating: u.rating, played: u.played, ratings },
+    searching: !g && u.queued > now - 15000,
+    format: u.format,
+    invitation: !g && u.expiry > now ? u.invite : null,
+    game: g,
+  });
 }
