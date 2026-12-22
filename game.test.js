@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { api } from "./api.js";
+import { database } from "./database.js";
+import { outcome, replay, elo, timeout } from "./rules.js";
+test("rules", () => {
+  assert.equal(elo(1200, 1200, "w"), 16);
+  assert.equal(
+    outcome(replay("Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8".split(" ")))[0],
+    "d",
+  );
+  assert.equal(
+    replay("e4 e5 Nf3 Nc6 Bc4 Bc5 e1g1".split(" ")).get("f1").type,
+    "r",
+  );
+  assert.equal(replay("e4 a6 e5 d5 e5d6".split(" ")).get("d5"), undefined);
+  assert.equal(
+    replay("a4 h5 a5 h4 a6 h3 axb7 hxg2 b7a8n".split(" ")).get("a8").type,
+    "n",
+  );
+});
+test("paired accounts, validation, concurrency, timeout, login, draws", async () => {
+  const db = database(),
+    password = "test12345";
+  function client(name) {
+    let cookie = "";
+    return async (action, g = {}, move) => {
+      const r = await api(
+        new Request("https://test/api", {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify({
+            name,
+            password,
+            action,
+            id: g.id,
+            revision: g.revision,
+            move,
+          }),
+        }),
+        db,
+      );
+      cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie;
+      return r.json();
+    };
+  }
+  const a = client("Alpha"),
+    b = client("Bravo");
+  for (const user of [a, b]) assert.ok((await user("register")).ok);
+  assert.ok((await a("join")).searching);
+  let g = (await b("join")).game;
+  const [w, k] = g.w === "Alpha" ? [a, b] : [b, a];
+  assert.ok((await k("move", g, "e7e5")).error);
+  assert.ok((await w("move", g, "e2e5")).error);
+  for (const move of ["f2f3", "e7e5", "g2g4"])
+    g = (await (g.moves.length % 2 ? k : w)("move", g, move)).game;
+  await Promise.all([k("move", g, "d8h4"), k("move", g, "d8h4")]);
+  assert.equal((await w("poll", g)).game.result, "b");
+  assert.equal((await k("poll")).user.rating, 1216);
+  await w("logout");
+  assert.equal((await w("poll")).user, null);
+  await w("login");
+  assert.equal((await w("poll")).user.rating, 1184);
+  await a("join");
+  g = (await b("join")).game;
+  db.db.exec("UPDATE games SET stamp=0 WHERE result IS NULL");
+  assert.equal((await a("poll", g)).game.result, "b");
+  await a("join");
+  g = (await b("join")).game;
+  g = (await a("draw", g)).game;
+  assert.equal((await b("draw", g)).game.result, "d");
+  assert.equal((await a("poll")).user.played, 3);
+});
