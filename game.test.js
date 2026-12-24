@@ -151,3 +151,61 @@ test("private links, chat, skin, matchmaking and independent ratings", async () 
   await a("cancel");
   assert.ok((await b("acceptInvite", { invite: token })).error);
 });
+
+test("guests can follow only public games without changing game state", async () => {
+  const { db: storage, ...db } = database();
+  const live = "00000000-0000-4000-8000-000000000001";
+  const privateGame = "00000000-0000-4000-8000-000000000002";
+  const expired = "00000000-0000-4000-8000-000000000003";
+  const add = storage.prepare(
+    "INSERT INTO games(id,w,b,format,rated,stamp,ws,bs,moves,wt,bt,offer,finish) " +
+      "VALUES(?,?,?,'rapid',?,?,?,?,?,120000,120000,'w','internal')",
+  );
+  for (const [id, rated, age] of [
+    [live, 1, 1500],
+    [privateGame, 0, 1500],
+    [expired, 1, 180000],
+  ])
+    add.run(
+      id,
+      "Whiteside",
+      "Blackside",
+      rated,
+      Date.now() - age,
+      5,
+      7,
+      '["e2e4"]',
+    );
+
+  const guest = async (action, id) => {
+    const response = await api(
+      new Request("https://test/api", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, id }),
+      }),
+      db,
+    );
+    return response.json();
+  };
+  const { list } = await guest("liveGames");
+  assert.deepEqual(
+    list.map(({ id }) => id),
+    [live],
+  );
+  assert.deepEqual([list[0].w, list[0].b], ["Whiteside", "Blackside"]);
+  const { game } = await guest("watchGame", live);
+  assert.deepEqual(game.moves, ["e2e4"]);
+  assert.deepEqual([game.ws, game.bs], [5, 7]);
+  for (const field of ["offer", "finish", "delta", "messages"])
+    assert.equal(Object.hasOwn(game, field), false);
+  assert.ok((await guest("watchGame", privateGame)).error);
+  assert.ok((await guest("watchGame", "invalid")).error);
+  const timed = (await guest("watchGame", expired)).game;
+  assert.equal(timed.result, "w");
+  assert.equal(timed.bt, 0);
+  assert.equal(
+    storage.prepare("SELECT result FROM games WHERE id=?").get(expired).result,
+    null,
+  );
+});

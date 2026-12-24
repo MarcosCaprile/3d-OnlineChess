@@ -40,3 +40,9 @@ Node.js 24 und npm installieren. Mit `npm ci`, `npm test` und `npm run dev` star
 `npm run build` bündelt den Worker in dist/server/index.js. Sites stellt die D1-Bindung DB bereit und verarbeitet die SQL-Migrationen in drizzle. Die Produktion nutzt sichere HttpOnly-Cookies und PBKDF2 mit individuellen Salts. Ein Commit auf GitHub allein aktualisiert den Worker nicht.
 
 [Ursprünglicher Spielplan](PLAN.md) · [Designkonzept](Konzept.png)
+
+## 3D-Modelle und Arena-Panoramen
+
+Die Figuren liegen als GLB unter `assets/models/<thema>/<seite>-<figur>.glb`. Die Arena-Panoramen nutzen `assets/models/<thema>/horizon.jpg`. `npm run dev` liefert diese Dateien automatisch mit aus. Die Bildvorlagen für die Figuren wurden lokal mit TripoSR rekonstruiert. Die Panoramen wurden mit ImageGen aus den Arena-Referenzen abgeleitet.
+
+Für eine gehostete Version können die Dateien unter einer statischen HTTPS-Adresse mit derselben Ordnerstruktur ausgeliefert werden. Beim Build setzt `ROCHADE_MODEL_BASE` die Basisadresse. Bei einer anderen Domain muss der Asset-Host Abrufe von der Rochade-Origin erlauben. Die Spiellogik und der Partiedienst bleiben im Worker.

@@ -136,6 +136,35 @@ export async function api(req, db) {
       ).results,
     });
   }
+  if (action === "liveGames") {
+    const { results } = await q(
+      "SELECT id,w,b,format,wr,br,ws,bs FROM games WHERE rated=1 AND result IS NULL " +
+        "AND (format='unlimited' OR stamp + CASE WHEN json_array_length(moves)%2=0 THEN wt ELSE bt END > ?) " +
+        "ORDER BY stamp DESC,id",
+      now,
+    ).all();
+    return send({ list: results });
+  }
+  if (action === "watchGame") {
+    if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id))
+      return fail("Partie nicht verfügbar.");
+    const game = await q(
+      "SELECT id,w,b,format,wr,br,ws,bs,wt,bt,stamp,moves,result,reason,revision FROM games WHERE id=? AND rated=1",
+      id,
+    ).first();
+    if (!game) return fail("Partie nicht verfügbar.");
+    game.moves = JSON.parse(game.moves);
+    const clock = game.moves.length % 2 ? "bt" : "wt";
+    if (
+      !game.result &&
+      game.format !== "unlimited" &&
+      game.stamp + game[clock] <= now
+    ) {
+      [game.result, game.reason] = timeout(replay(game.moves));
+      game[clock] = 0;
+    }
+    return send({ game });
+  }
   if (action === "preview") {
     const host =
       typeof invite === "string" &&

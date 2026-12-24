@@ -1,11 +1,17 @@
 import { skins } from "./settings.js";
+import { arenaFor, themedPiece } from "./themes.js";
+import { stadiumRadius } from "./stadium.js";
+import { animateModel, modelLibrary } from "./model-assets.js";
+import { ending, studioCamera } from "./cinematics.js";
 import { emblem } from "./symbols.js";
-import { impact } from "./effects.js";
+import { animateMove, captureEffect, impactRing } from "./effects.js";
 import * as T from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 const host = document.querySelector("#board");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const files = "abcdefgh";
+const topAngle = 1.28;
+const dragThreshold = 7;
 const point = (s) =>
   new T.Vector3(files.indexOf(s[0]) - 3.5, 0, 4.5 - Number(s[1]));
 const mat = (color, roughness = 0.32, metalness = 0.16) =>
@@ -20,6 +26,7 @@ function add(parent, geo, m, x = 0, y = 0, z = 0) {
 }
 const box = (x, y, z) => new T.BoxGeometry(x, y, z);
 function model(type, color, skin) {
+  if (skins[skin].theme) return themedPiece(type, color, skins[skin]);
   const g = new T.Group(),
     m = skin
       ? mat(
@@ -92,7 +99,7 @@ function model(type, color, skin) {
       -0.075,
     );
     for (const z of [-0.14, 0.14]) ball(0.029, 0.96, 0.104, z);
-    g.rotation.y = color === "w" ? 0.54 : Math.PI + 0.54;
+    g.rotation.y = color === "w" ? Math.PI / 2 : -Math.PI / 2;
   } else if (type === "r") {
     lathe([
       [0.26, 0.24],
@@ -183,30 +190,110 @@ function model(type, color, skin) {
   }
   return g;
 }
-export function board(onTap) {
+function applyPieceLighting(model) {
+  model.traverse((object) => {
+    if (!object.isMesh) return;
+    object.castShadow = !object.material.transparent;
+    object.receiveShadow = true;
+  });
+}
+function swapModel(piece, model) {
+  applyPieceLighting(model);
+  piece.remove(piece.children[0]);
+  piece.add(model);
+  piece.children.unshift(piece.children.pop());
+}
+
+function makeReviewBadge() {
+  const badge = document.createElement("span");
+  badge.className = "move-grade-badge";
+  badge.setAttribute("aria-hidden", "true");
+  badge.hidden = true;
+  return badge;
+}
+function styleReviewBadge(badge, mark) {
+  badge.hidden = !mark;
+  if (!mark) return;
+  badge.textContent = mark.symbol;
+  badge.style.backgroundColor = mark.color;
+}
+
+export function board(onTap, onDragStart, onDrop) {
   let renderer;
   try {
     renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   } catch {
-    return flat(onTap);
+    return flat(onTap, onDragStart, onDrop);
   }
-  host.append(renderer.domElement);
+  const reviewBadge = makeReviewBadge();
+  host.append(renderer.domElement, reviewBadge);
+  let moveMark;
+  const badgePosition = new T.Vector3();
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.61;
+  if (renderer.shadowMap) {
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = T.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+  }
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(29, 1, 0.1, 80);
   const pmrem = new T.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const roomEnvironment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const arenaEnvironments = new Map();
+  scene.environment = roomEnvironment;
   scene.environmentIntensity = 0.56;
   const light = new T.DirectionalLight(0xfffaff, 1.65);
   light.position.set(-4, 9, 5);
+  light.castShadow = true;
+  light.shadow.mapSize.set(1024, 1024);
+  Object.assign(light.shadow.camera, {
+    left: -5.7,
+    right: 5.7,
+    top: 5.7,
+    bottom: -5.7,
+    near: 0.1,
+    far: 21,
+  });
+  light.shadow.camera.updateProjectionMatrix();
+  light.shadow.normalBias = 0.024;
+  light.shadow.bias = -0.00012;
   scene.add(light);
   const rim = new T.DirectionalLight(0x9acfff, 2.5);
   rim.position.set(3, 3, -6);
   scene.add(rim);
-  add(scene, box(8.52, 0.31, 8.52), mat(0x122959, 0.25, 0.5), 0, -0.245);
-  add(scene, box(8.46, 0.06, 8.46), mat(0x3e68b0, 0.2, 0.6), 0, -0.092);
-  add(scene, box(8.42, 0.06, 8.42), mat(0x193974), 0, -0.06);
+  const pendingModels = new Set();
+  const assetLibrary = modelLibrary((asset) => {
+    const [theme, notation] = asset.split("/");
+    if (notation === "horizon") {
+      paint();
+      return;
+    }
+    for (const [key, template] of Object.entries(models)) {
+      if (
+        skins[Number(key.slice(2))]?.theme === theme &&
+        notation === key[0] + "-" + key[1]
+      )
+        delete models[key];
+    }
+    pendingModels.add(asset);
+    paint();
+  });
+  const boardBase = add(
+    scene,
+    box(8.52, 0.31, 8.52),
+    mat(0x122959, 0.25, 0.5),
+    0,
+    -0.245,
+  );
+  const boardRim = add(
+    scene,
+    box(8.46, 0.06, 8.46),
+    mat(0x3e68b0, 0.2, 0.6),
+    0,
+    -0.092,
+  );
+  const boardTrim = add(scene, box(8.42, 0.06, 8.42), mat(0x193974), 0, -0.06);
   const squares = {},
     models = {},
     pieces = {},
@@ -238,7 +325,8 @@ export function board(onTap) {
       -0.02,
       p.z,
     );
-    tile.userData = { s, base };
+    tile.userData = { s, base, original: base };
+    tile.receiveShadow = true;
     squares[s] = tile;
   }
   let yaw = 0.56,
@@ -246,44 +334,103 @@ export function board(onTap) {
     side = 0,
     frame,
     transition,
-    animation;
-  const corners = [-4.32, 4.32].flatMap((x) =>
-    [-4.32, 4.32].flatMap((z) =>
-      [-0.45, 1.18].map((y) => new T.Vector3(x, y, z)),
-    ),
-  );
-  function position() {
-    const dir = new T.Vector3(
-      Math.sin(yaw) * Math.cos(angle),
-      Math.sin(angle),
-      Math.cos(yaw) * Math.cos(angle),
+    animation,
+    orbitZoom = 1,
+    cameraMode = "game",
+    planView = false,
+    spectator = false,
+    cinematic,
+    studio,
+    pausedAt;
+  const bounds = (radius, bottom = -0.45, top = 1.65) =>
+    [-radius, radius].flatMap((x) =>
+      [-radius, radius].flatMap((z) =>
+        [bottom, top].map((y) => new T.Vector3(x, y, z)),
+      ),
     );
-    const center = new T.Vector3(0, 0.35, 0);
+  const corners = bounds(4.32);
+  const stadiumCorners = bounds(stadiumRadius, -0.85, 3.6);
+  const inPlan = () => planView && angle >= topAngle;
+  function position() {
+    const stands = cameraMode === "stands";
+    const stadium = cameraMode === "stadium";
+    const blend = T.MathUtils.smoothstep(orbitZoom, 1.23, 2);
+    const seatWeight = stands ? 1 - blend : 0;
+    // Leave the stands above the roofline before moving outside the stadium.
+    const rise = T.MathUtils.smoothstep(orbitZoom, 1, 1.23);
+    const elevation = stands
+      ? Math.max(angle, 0.56 * rise + 0.23 * blend)
+      : angle;
+    const fullView = stadium || stands;
+    const boardFov =
+      29 + 16 * (1 - T.MathUtils.smoothstep(elevation, 0.38, 0.66));
+    const seatFov = Math.min(122, 79 + Math.max(0, 1.5 - camera.aspect) * 52);
+    const fov = T.MathUtils.lerp(fullView ? 42 : boardFov, seatFov, seatWeight);
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+    const dir = new T.Vector3(
+      Math.sin(yaw) * Math.cos(elevation),
+      Math.sin(elevation),
+      Math.cos(yaw) * Math.cos(elevation),
+    );
+    const center = new T.Vector3(
+      0,
+      fullView ? 0.65 - 0.4 * seatWeight : 0.35,
+      0,
+    );
     camera.position.copy(dir).multiplyScalar(15).add(center);
     camera.lookAt(center);
-    camera.updateMatrixWorld();
+    const inverse = camera.quaternion.clone().invert();
+    const spread = Math.tan((fov * Math.PI) / 360);
     let distance = 0;
-    for (const corner of corners) {
-      const p = corner
-        .clone()
-        .sub(center)
-        .applyQuaternion(camera.quaternion.clone().invert());
+    for (const corner of fullView ? stadiumCorners : corners) {
+      const p = corner.clone().sub(center).applyQuaternion(inverse);
       distance = Math.max(
         distance,
         p.z +
-          (Math.max(Math.abs(p.x) / camera.aspect, Math.abs(p.y)) /
-            Math.tan((camera.fov * Math.PI) / 360)) *
-            1.02,
+          (Math.max(Math.abs(p.x) / camera.aspect, Math.abs(p.y)) * 1.06) /
+            spread,
       );
     }
-    camera.position.copy(dir).multiplyScalar(distance).add(center);
+    const seatRadius = Math.min(
+      6.72 / Math.max(Math.abs(Math.cos(yaw)), Math.abs(Math.sin(yaw))),
+      7.9,
+    );
+    const seatDistance = seatRadius / Math.cos(elevation);
+    const zoom = stands ? Math.min(orbitZoom, 1) : orbitZoom;
+    const fitted = T.MathUtils.lerp(distance, seatDistance, seatWeight);
+    camera.position
+      .copy(dir)
+      .multiplyScalar(fitted * zoom)
+      .add(center);
     camera.updateMatrixWorld();
   }
-  const burst = impact(scene);
   let palette = { w: 0, b: 0 };
+  let compactMove = false;
+  const arenas = new Map();
+  let activeArena;
+  let plainTiles;
+  let shadowsDirty = true;
+  function applyTileMaps(tile, arena) {
+    const { map, normalMap, roughnessMap } = arena?.userData ?? {};
+    const material = tile.material;
+    material.map = plainTiles ? null : (map ?? null);
+    material.normalMap = plainTiles ? null : (normalMap ?? null);
+    material.roughnessMap = plainTiles ? null : (roughnessMap ?? null);
+    material.roughness = roughnessMap && !plainTiles ? 1 : 0.65;
+    material.normalScale.set(0.55, 0.55);
+    material.needsUpdate = true;
+  }
   function paint() {
     cancelAnimationFrame(frame);
     const now = performance.now();
+    const updateShadows =
+      shadowsDirty ||
+      (animation && pausedAt === undefined) ||
+      (cinematic &&
+        now <= cinematic.start + (cinematic.sequence?.duration ?? 0));
     if (transition) {
       const t = Math.min(1, (now - transition.start) / 480),
         f = t * t * (3 - 2 * t);
@@ -292,18 +439,105 @@ export function board(onTap) {
       if (t === 1) transition = null;
     }
     if (animation) {
-      const t = Math.min(1, (now - animation.start) / animation.duration);
-      animation.update(t);
+      const t = Math.min(
+        1,
+        ((pausedAt ?? now) - animation.start) / animation.duration,
+      );
+      animation.update(t, inPlan());
       if (t === 1) animation = null;
     }
+    if (!animation && !cinematic && !drag && pendingModels.size) {
+      for (const piece of Object.values(pieces)) {
+        const { theme, color, type } = piece.userData;
+        if (!pendingModels.has(theme + "/" + color + "-" + type)) continue;
+        const shape = assetLibrary.piece(theme, color, type);
+        if (!shape) continue;
+        piece.userData.modelHeight = new T.Box3().setFromObject(shape).max.y;
+        swapModel(piece, shape);
+        shadowsDirty = true;
+      }
+      pendingModels.clear();
+    }
     position();
+    const inEnding = cinematic && now >= cinematic.start;
+    const topDown =
+      inPlan() && !inEnding && (!studio || studio.type === "board");
+    if (inEnding) {
+      const shot = cinematic;
+      shot.sequence ??= ending(scene, shot.kings, shot.attackers, shot.options);
+      const t = Math.min(1, (now - shot.start) / shot.sequence.duration);
+      shot.sequence.update(t, camera);
+      if (t >= 0.69 && !shot.signaled) {
+        shot.signaled = true;
+        shot.reveal();
+      }
+    } else if (studio) {
+      studioCamera(camera, studio.point, studio.type, yaw);
+    }
+    if (activeArena) activeArena.visible = !topDown;
+    if (plainTiles !== topDown) {
+      shadowsDirty = true;
+      plainTiles = topDown;
+      if (renderer.shadowMap) renderer.shadowMap.enabled = !topDown;
+      for (const tile of Object.values(squares))
+        applyTileMaps(tile, activeArena);
+    }
+    if (scene.fog) {
+      const offset = camera.position.length();
+      scene.fog.near = offset + 1.8;
+      scene.fog.far = offset + 10;
+    }
+    const idle = (object) => {
+      if (!object.userData.idle) return;
+      const drift = Math.sin(now / 660 + (object.userData.phase ?? 0));
+      object.rotation.y = object.userData.restYaw + 0.12 * drift;
+      object.position.y = object.userData.idleY + drift * 0.021;
+    };
     for (const obj of Object.values(pieces)) {
-      obj.children[0].visible = angle < 1.28;
-      obj.children[1].visible = angle < 1.28;
-      obj.children[2].visible = angle >= 1.28;
+      obj.children[0].visible = !topDown;
+      obj.children[1].visible = !topDown;
+      obj.children[2].visible = topDown;
+      if (!reduced && !topDown && obj.userData.theme)
+        obj.children[0].traverse(idle);
+    }
+    if (!reduced && !topDown) activeArena?.traverse(idle);
+    const haze = scene.fog;
+    if (topDown || cameraMode === "stadium") scene.fog = null;
+    const theme = skins[palette.w].theme;
+    const horizon = assetLibrary.horizon(theme);
+    if (horizon && !arenaEnvironments.has(theme))
+      arenaEnvironments.set(theme, pmrem.fromEquirectangular(horizon).texture);
+    scene.background = topDown ? null : horizon;
+    scene.environment = topDown
+      ? roomEnvironment
+      : (arenaEnvironments.get(theme) ?? roomEnvironment);
+    scene.backgroundIntensity = 0.87;
+    if (!topDown && renderer.shadowMap && (updateShadows || shadowsDirty)) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
     }
     renderer.render(scene, camera);
-    if (animation || transition) frame = requestAnimationFrame(paint);
+    scene.fog = haze;
+    if (moveMark && pieces[moveMark.square]) {
+      const piece = pieces[moveMark.square];
+      badgePosition.copy(piece.position);
+      badgePosition.y += topDown ? 0.3 : piece.userData.modelHeight + 0.14;
+      badgePosition.project(camera);
+      reviewBadge.style.left = (badgePosition.x + 1) * 50 + "%";
+      reviewBadge.style.top = (1 - badgePosition.y) * 50 + "%";
+      reviewBadge.classList.toggle("grade-top-view", topDown);
+    }
+    if (
+      (animation && pausedAt === undefined) ||
+      transition ||
+      (cinematic &&
+        now < cinematic.start + (cinematic.sequence?.duration ?? 0)) ||
+      (!document.hidden &&
+        !reduced &&
+        !topDown &&
+        (palette.w >= 5 || palette.b >= 5))
+    )
+      frame = requestAnimationFrame(paint);
   }
   new ResizeObserver(() => {
     const w = host.clientWidth,
@@ -317,15 +551,22 @@ export function board(onTap) {
   }).observe(host);
   function view(mode, black) {
     if (black !== undefined) side = black ? Math.PI : 0;
-    const y = mode === "home" ? 0.56 : mode === "flip" ? yaw + Math.PI : side;
+    if (mode !== "flip") {
+      orbitZoom = 1;
+      planView = mode === "top";
+      cameraMode = mode === "stadium" || mode === "stands" ? mode : "game";
+    }
+    const y =
+      mode === "flip"
+        ? yaw + Math.PI
+        : side +
+          ({ stands: -0.17, stadium: 0.54, film: 0.38, home: 0.56 }[mode] ?? 0);
     const a =
-      mode === "home"
-        ? 0.66
-        : mode === "top"
-          ? 1.569
-          : mode === "flip"
-            ? angle
-            : 1.04;
+      mode === "flip"
+        ? angle
+        : ({ stands: 0.3, stadium: 1.05, film: 0.34, home: 0.66, top: 1.569 }[
+            mode
+          ] ?? 1.04);
     if (reduced) {
       yaw = y;
       angle = a;
@@ -339,29 +580,51 @@ export function board(onTap) {
       };
     paint();
   }
-  const ray = new T.Raycaster();
-  let drag;
-  host.onpointerdown = (e) => {
-    host.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY, yaw, angle };
-    transition = null;
-  };
-  host.onpointermove = (e) => {
-    if (!drag) return;
-    const x = e.clientX - drag.x,
-      y = e.clientY - drag.y;
-    if (Math.hypot(x, y) > 7 || drag.moved) {
-      drag.moved = true;
-      yaw = drag.yaw - x * 0.009;
-      angle = T.MathUtils.clamp(drag.angle + y * 0.007, 0.32, 1.569);
+  function zoomBy(factor) {
+    orbitZoom = T.MathUtils.clamp(orbitZoom * factor, 0.7, 2);
+    paint();
+  }
+  host.addEventListener(
+    "wheel",
+    (event) => {
+      if (cinematic || planView) return;
+      event.preventDefault();
+      zoomBy(Math.exp(event.deltaY * 0.001));
+    },
+    { passive: false },
+  );
+  host.tabIndex = 0;
+  host.onkeydown = (event) => {
+    if (cinematic || planView) return;
+    const steps = {
+      ArrowLeft: [-0.13, 0],
+      ArrowRight: [0.13, 0],
+      ArrowUp: [0, 0.1],
+      ArrowDown: [0, -0.1],
+    };
+    const step = steps[event.key];
+    if (step) {
+      event.preventDefault();
+      transition = null;
+      yaw += step[0];
+      angle = T.MathUtils.clamp(angle + step[1], 0.31, 1.569);
       paint();
+    } else if (event.key === "+" || event.key === "-") {
+      event.preventDefault();
+      zoomBy(event.key === "+" ? 0.89 : 1.12);
     }
   };
-  host.onpointercancel = () => (drag = null);
-  host.onpointerup = (e) => {
-    const tap = drag && !drag.moved;
-    drag = null;
-    if (!tap) return;
+  const ray = new T.Raycaster();
+  const boardPlane = new T.Plane(new T.Vector3(0, 1, 0), 0);
+  const cursor = new T.Vector3();
+  let drag, pinch;
+  function pinchDistance() {
+    return Math.hypot(
+      pinch.second.x - pinch.first.x,
+      pinch.second.y - pinch.first.y,
+    );
+  }
+  function aim(e) {
     const rect = host.getBoundingClientRect();
     ray.setFromCamera(
       {
@@ -370,29 +633,134 @@ export function board(onTap) {
       },
       camera,
     );
-    const hit = ray.intersectObjects(
-      [
-        ...Object.values(pieces).flatMap((p) =>
-          p.children.filter((x) => x.visible && x !== p.children[1]),
-        ),
-        ...Object.values(squares),
-      ],
-      true,
-    )[0];
-    if (hit) {
-      let obj = hit.object;
-      while (obj && !obj.userData.s) obj = obj.parent;
-      if (obj) onTap(obj.userData.s);
+  }
+  function squareAt(e, includePieces = false) {
+    aim(e);
+    const targets = Object.values(squares);
+    if (includePieces)
+      for (const piece of Object.values(pieces))
+        targets.push(piece.children[inPlan() ? 2 : 0]);
+    let obj = ray.intersectObjects(targets, true)[0]?.object;
+    while (obj && !obj.userData.s) obj = obj.parent;
+    return obj?.userData.s;
+  }
+  host.onpointerdown = (e) => {
+    if (cinematic || e.button !== 0) return;
+    if (drag) {
+      if (planView || pinch || e.pointerType !== "touch") return;
+      host.setPointerCapture(e.pointerId);
+      pinch = {
+        first: {
+          id: drag.id,
+          x: drag.currentX ?? drag.x,
+          y: drag.currentY ?? drag.y,
+        },
+        second: { id: e.pointerId, x: e.clientX, y: e.clientY },
+      };
+      pinch.distance = pinchDistance();
+      drag.moved = true;
+      return;
+    }
+    host.setPointerCapture(e.pointerId);
+    const topDown = planView;
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      yaw,
+      angle,
+      topDown,
+      from: topDown && !spectator ? squareAt(e) : null,
+    };
+    transition = null;
+  };
+  host.onpointermove = (e) => {
+    if (pinch) {
+      const pointer =
+        pinch.first.id === e.pointerId
+          ? pinch.first
+          : pinch.second.id === e.pointerId
+            ? pinch.second
+            : null;
+      if (!pointer) return;
+      pointer.x = e.clientX;
+      pointer.y = e.clientY;
+      const distance = pinchDistance();
+      if (distance > 4 && pinch.distance > 4) zoomBy(pinch.distance / distance);
+      pinch.distance = distance;
+      return;
+    }
+    if (drag?.id !== e.pointerId) return;
+    drag.currentX = e.clientX;
+    drag.currentY = e.clientY;
+    const x = e.clientX - drag.x;
+    const y = e.clientY - drag.y;
+    if (!drag.moved) {
+      if (Math.hypot(x, y) <= dragThreshold) return;
+      drag.moved = true;
+      if (drag.from && onDragStart(drag.from)) drag.piece = pieces[drag.from];
+    }
+
+    if (!drag.topDown) {
+      yaw = drag.yaw - x * 0.009;
+      angle = T.MathUtils.clamp(drag.angle + y * 0.007, 0.32, 1.569);
+      paint();
+    } else if (drag.piece && pieces[drag.from] === drag.piece) {
+      aim(e);
+      if (ray.ray.intersectPlane(boardPlane, cursor)) {
+        drag.piece.position.copy(cursor);
+        drag.piece.position.y = 0.15;
+        paint();
+      }
+    }
+  };
+  function endDrag(e) {
+    if (
+      pinch &&
+      (pinch.first.id === e.pointerId || pinch.second.id === e.pointerId)
+    ) {
+      pinch = null;
+      drag = null;
+      return;
+    }
+    if (drag?.id !== e.pointerId) return;
+    const gesture = drag;
+    drag = null;
+    if (gesture.piece && pieces[gesture.from] === gesture.piece) {
+      gesture.piece.position.copy(point(gesture.from));
+      paint();
+    }
+    return gesture;
+  }
+  host.onpointercancel = host.onlostpointercapture = endDrag;
+  host.onpointerup = (e) => {
+    const gesture = endDrag(e);
+    if (!gesture) return;
+    if (gesture.piece) {
+      const to = squareAt(e);
+      if (to) onDrop(gesture.from, to);
+    } else if (!gesture.moved) {
+      const square = squareAt(e, !gesture.topDown);
+      if (square) onTap(square);
     }
   };
   const dot = new T.CircleGeometry(0.15, 36),
     ring = new T.RingGeometry(0.39, 0.46, 40),
     green = new T.MeshBasicMaterial({ color: 0x13ff85 });
   function draw(chess, selected, last, move) {
+    shadowsDirty = true;
+    if (cinematic) {
+      cinematic.sequence?.dispose();
+      cinematic = null;
+    }
+    if (studio && last) studio.point = point(last.to);
+    moveMark = null;
+    reviewBadge.hidden = true;
     if (animation) {
       animation.update(1);
       animation = null;
     }
+    pausedAt = undefined;
     marks.clear();
     for (const s in squares)
       squares[s].material.color.set(
@@ -410,6 +778,7 @@ export function board(onTap) {
       }
     const old = { ...pieces },
       motions = [];
+    let moving;
     for (const s in pieces) {
       scene.remove(pieces[s]);
       delete pieces[s];
@@ -420,7 +789,12 @@ export function board(onTap) {
         k = p.color + p.type + skin;
       if (!models[k]) {
         const group = new T.Group();
-        group.add(model(p.type, p.color, skin));
+        const shape =
+          assetLibrary.piece(skins[skin].theme, p.color, p.type) ??
+          model(p.type, p.color, skin);
+        applyPieceLighting(shape);
+        group.add(shape);
+        group.userData.modelHeight = new T.Box3().setFromObject(shape).max.y;
         add(
           group,
           new T.PlaneGeometry(1.23, 1.23),
@@ -436,47 +810,110 @@ export function board(onTap) {
       }
       const obj = models[k].clone();
       obj.userData.s = s;
+      obj.userData.type = p.type;
+      obj.userData.theme = skins[skin].theme;
+      obj.userData.color = p.color;
       obj.position.copy(point(s));
       scene.add(obj);
       pieces[s] = obj;
       if (chess.inCheck() && p.type === "k" && p.color === chess.turn())
         squares[s].material.color.set(0xff6863);
-      if (move && move.to === s)
-        motions.push([
-          obj,
-          point(move.from),
-          point(s),
-          move.piece === "n" ? 1.26 : 0.32,
-        ]);
+      if (move && move.to === s) {
+        moving = {
+          piece: obj,
+          from: point(move.from),
+          to: point(s),
+          type: move.piece,
+        };
+        motions.push(moving);
+      }
       if (
         move &&
         move.piece === "k" &&
         Math.abs(move.to.charCodeAt(0) - move.from.charCodeAt(0)) === 2 &&
         s === (move.to[0] === "g" ? "f" : "d") + move.to[1]
       )
-        motions.push([
-          obj,
-          point((move.to[0] === "g" ? "h" : "a") + s[1]),
-          point(s),
-          0.15,
-        ]);
+        motions.push({
+          piece: obj,
+          from: point((move.to[0] === "g" ? "h" : "a") + s[1]),
+          to: point(s),
+          type: "r",
+        });
     }
     if (move && !reduced) {
       const victim =
         move.captured &&
         old[move.flags.includes("e") ? move.to[0] + move.from[1] : move.to];
-      if (victim) scene.add(victim);
+      const capture =
+        victim && moving ? captureEffect(scene, moving, victim) : null;
+      const updates = capture
+        ? [capture]
+        : motions.map((motion) => animateMove(scene, motion));
+      const checkedKing =
+        chess.inCheck() && !chess.isCheckmate()
+          ? Object.values(pieces).find(
+              (p) =>
+                p.userData.type === "k" && p.userData.color === chess.turn(),
+            )
+          : null;
+      const originalPawn =
+        move.promotion && moving && old[move.from]?.children[0].clone();
+      let promoted = false;
+      const promotedModel = originalPawn && moving.piece.children[0];
+      if (originalPawn) swapModel(moving.piece, originalPawn);
+      const promotion =
+        originalPawn &&
+        impactRing(
+          scene,
+          moving.to,
+          new T.Color(skins[palette[move.color]][move.color]),
+          0.56,
+          0.62,
+        );
+      const passingMark =
+        move.flags.includes("e") && victim
+          ? impactRing(scene, victim.position, 0x92e4e6, 0.26, 0.24)
+          : null;
+      const clips = motions
+        .map(({ piece }) =>
+          animateModel(piece.children[0], capture ? "capture" : "move"),
+        )
+        .filter(Boolean);
+      if (victim) {
+        const defeated = animateModel(victim.children[0], "captured");
+        if (defeated)
+          clips.push((time) =>
+            defeated(T.MathUtils.clamp((time - 0.4) / 0.6, 0, 1)),
+          );
+      }
+      const duration = capture
+        ? 810
+        : { p: 390, r: 520, b: 530, n: 530, q: 480, k: 530 }[move.piece];
       animation = {
         start: performance.now(),
-        duration: victim ? 660 : move.piece === "n" ? 510 : 365,
-        update(progress) {
-          const t = victim ? Math.min(1, progress * 1.65) : progress;
-          for (const [obj, a, b, h] of motions) {
-            obj.position.lerpVectors(a, b, t * t * (3 - 2 * t));
-            obj.position.y = h * Math.sin(t * Math.PI);
-            obj.rotation.z = (b.x - a.x) * 0.036 * Math.sin(2 * t * Math.PI);
+        duration: compactMove || inPlan() ? Math.min(duration, 285) : duration,
+        update(progress, topDown) {
+          for (const update of updates) update(progress, topDown);
+          for (const clip of clips) clip(progress);
+          passingMark?.(progress);
+          if (promotion) {
+            promotion(progress);
+            if (!promoted && progress >= 0.63) {
+              promoted = true;
+              swapModel(moving.piece, promotedModel);
+            }
+            if (!topDown)
+              moving.piece.scale.setScalar(
+                promoted
+                  ? 0.35 + 0.65 * T.MathUtils.smoothstep(progress, 0.63, 0.97)
+                  : 1 - 0.65 * T.MathUtils.smoothstep(progress, 0.48, 0.63),
+              );
           }
-          if (victim) burst(victim, progress);
+          if (checkedKing && !topDown) {
+            const startled = T.MathUtils.clamp((progress - 0.63) / 0.37, 0, 1);
+            checkedKing.position.y = 0.37 * Math.sin(startled * Math.PI);
+            checkedKing.rotation.z = 0.15 * Math.sin(startled * Math.PI * 2);
+          }
         },
       };
     }
@@ -485,20 +922,176 @@ export function board(onTap) {
   return {
     draw,
     view,
+    spectator(enabled) {
+      spectator = enabled;
+      if (!enabled) {
+        orbitZoom = 1;
+        pinch = null;
+        drag = null;
+      }
+    },
+    motion(compact) {
+      compactMove = compact;
+    },
+    pauseMotion(pause) {
+      if (!animation) return false;
+      const now = performance.now();
+      if (pause) pausedAt = now;
+      else if (pausedAt !== undefined) {
+        animation.start += now - pausedAt;
+        pausedAt = undefined;
+      }
+      paint();
+      return true;
+    },
+    studio(type, square) {
+      studio = type === "board" ? null : { type, point: point(square) };
+      paint();
+    },
+    ending(chess, options, reveal) {
+      if (reduced) return false;
+      const kings = {};
+      for (const piece of Object.values(pieces))
+        if (piece.userData.type === "k") kings[piece.userData.color] = piece;
+      if (!kings.w || !kings.b) return false;
+      const target = kings[chess.turn()].userData.s;
+      const attackers =
+        options.reason === "Schachmatt"
+          ? chess.attackers(target, options.result).map(point)
+          : [];
+      const start = animation
+        ? animation.start + animation.duration
+        : performance.now();
+      cinematic = { start, kings, attackers, options, reveal };
+      paint();
+      return true;
+    },
+    supportsStudio: true,
+    reviewMark(mark) {
+      if (
+        moveMark?.square === mark?.square &&
+        moveMark?.symbol === mark?.symbol
+      )
+        return;
+      moveMark = mark;
+      styleReviewBadge(reviewBadge, mark);
+      paint();
+    },
     skins(w, b) {
-      palette = { w, b };
+      palette = { w: skins[w] ? w : 0, b: skins[b] ? b : 0 };
+      assetLibrary.preload(skins[palette.w].theme, "w");
+      assetLibrary.preload(skins[palette.b].theme, "b");
+      const theme = skins[palette.w].theme;
+      assetLibrary.preloadArena(theme);
+      if (!arenas.has(theme)) arenas.set(theme, arenaFor(theme));
+      const arena = arenas.get(theme);
+      if (activeArena === arena) return;
+      if (activeArena) scene.remove(activeArena);
+      activeArena = arena;
+      host.dataset.arena = theme ?? "classic";
+      scene.add(arena);
+      const { trim, base, tiles, lighting } = arena.userData;
+      boardBase.material.color.set(base ?? 0x122959);
+      boardTrim.material.color.set(base ?? 0x193974);
+      boardRim.material.color.set(trim ?? 0x3e68b0);
+      light.color.set(lighting?.key ?? 0xfffaff);
+      light.intensity = lighting?.intensity ?? 1.65;
+      rim.color.set(lighting?.rim ?? 0x9acfff);
+      renderer.toneMappingExposure = lighting?.exposure ?? 0.61;
+      scene.fog = lighting ? new T.Fog(lighting.fog, 15, 30) : null;
+      for (const [i, tile] of Object.values(squares).entries()) {
+        tile.userData.base =
+          tiles?.[((i % 8) + (i >> 3)) % 2] ?? tile.userData.original;
+        applyTileMaps(tile, arena);
+      }
     },
   };
 }
-function flat(onTap) {
+function flat(onTap, onDragStart, onDrop) {
   let reverse = false,
     palette = { w: 0, b: 0 };
   host.classList.add("flat");
   host.innerHTML = "<div></div>";
   const grid = host.firstChild;
+  const reviewBadge = makeReviewBadge();
+  let drag;
+  const squareAt = (e) => {
+    const square = document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest("[data-square]");
+    return grid.contains(square) ? square.dataset.square : undefined;
+  };
+  host.onpointerdown = (e) => {
+    if (drag || e.button !== 0) return;
+    const from = squareAt(e);
+    if (!from) return;
+    host.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, from, x: e.clientX, y: e.clientY };
+  };
+  host.onpointermove = (e) => {
+    if (drag?.id !== e.pointerId) return;
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) <= dragThreshold)
+        return;
+      drag.moved = true;
+      if (onDragStart(drag.from)) {
+        const square = grid.querySelector('[data-square="' + drag.from + '"]');
+        const ghost = document.createElement("span");
+        const style = getComputedStyle(square);
+        ghost.className = "dragged-piece";
+        ghost.textContent = square.textContent;
+        ghost.style.color = style.color;
+        ghost.style.fontSize = style.fontSize;
+        square.classList.add("drag-origin");
+        host.append(ghost);
+        drag.ghost = ghost;
+        drag.square = square;
+      }
+    }
+    if (drag.ghost) {
+      drag.ghost.style.left = e.clientX + "px";
+      drag.ghost.style.top = e.clientY + "px";
+    }
+  };
+  function endDrag(e) {
+    if (drag?.id !== e.pointerId) return;
+    const gesture = drag;
+    drag = null;
+    gesture.ghost?.remove();
+    gesture.square?.classList.remove("drag-origin");
+    return gesture;
+  }
+  host.onpointercancel = host.onlostpointercapture = endDrag;
+  host.onpointerup = (e) => {
+    const gesture = endDrag(e);
+    if (!gesture) return;
+    const to = squareAt(e);
+    if (!to) return;
+    if (gesture.ghost) onDrop(gesture.from, to);
+    else if (!gesture.moved && gesture.from === to) onTap(to);
+  };
+
   return {
+    motion() {},
+    spectator() {},
+    ending() {
+      return false;
+    },
+    studio() {},
+    pauseMotion() {
+      return false;
+    },
+    supportsStudio: false,
+    reviewMark(mark) {
+      styleReviewBadge(reviewBadge, mark);
+      if (mark)
+        grid
+          .querySelector('[data-square="' + mark.square + '"]')
+          ?.append(reviewBadge);
+    },
     skins(w, b) {
-      palette = { w, b };
+      palette = { w: skins[w] ? w : 0, b: skins[b] ? b : 0 };
+      host.dataset.arena = skins[palette.w].theme ?? "";
     },
     view(mode, black) {
       reverse = mode === "flip" ? !reverse : (black ?? reverse);
@@ -527,7 +1120,10 @@ function flat(onTap) {
                   : "#d6e5f2";
         b.style.color = p ? skins[palette[p.color]][p.color] : "";
         b.textContent = p ? "♚♛♜♝♞♟"["kqrbnp".indexOf(p.type)] : "";
-        b.onclick = () => onTap(sq);
+        b.dataset.square = sq;
+        b.onclick = (event) => {
+          if (event.detail === 0) onTap(sq);
+        };
         grid.append(b);
       }
     },

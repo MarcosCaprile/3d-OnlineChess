@@ -22,6 +22,10 @@ import {
   Minus,
   Link2,
   Palette,
+  Eye,
+  Armchair,
+  Expand,
+  Camera,
   MessageCircle,
 } from "lucide";
 const $ = (s) => document.querySelector(s),
@@ -46,6 +50,10 @@ const icons = () =>
       Minus,
       Link2,
       Palette,
+      Eye,
+      Armchair,
+      Expand,
+      Camera,
       MessageCircle,
     },
   });
@@ -74,7 +82,7 @@ let c = replay([]),
   timer,
   toastTimer,
   offline = false;
-const display = board(tap);
+const display = board(tap, startDrag, drop);
 function toast(msg) {
   $("#toast").textContent = msg;
   $("#toast").hidden = false;
@@ -95,14 +103,23 @@ function modal(title, html) {
 }
 function render(html, style = "") {
   panel.className = style;
+  $("#boardSkin").hidden = !["home", "bots"].includes(mode);
+  $("#stands").hidden = mode !== "watch" || !display.supportsStudio;
   panel.innerHTML = html;
   icons();
 }
 let format = localStorage.format;
 if (!Object.hasOwn(formats, format)) format = "rapid";
-let skin = Number(localStorage.skin) || 0;
+const entry = new URLSearchParams(location.search);
+const previewSet = entry.get("set");
+const previewSkin =
+  previewSet === "classic"
+    ? 0
+    : skins.findIndex((candidate) => candidate.theme === previewSet);
+let skin = previewSkin >= 0 ? previewSkin : Number(localStorage.skin) || 0;
+let shortMotion = localStorage.motion === "short";
 if (!skins[skin]) skin = 0;
-let code = new URLSearchParams(location.search).get("invite"),
+let code = entry.get("invite"),
   waitingCode = null;
 const talk = chat(async (body) => {
   try {
@@ -168,8 +185,15 @@ function chooseSkin() {
         ),
       )
       .join("") +
-      "<p>Jedes Set enthält eine helle und eine dunkle Variante.</p>",
+      "<p>Jedes Set hat eine Variante für Weiß und Schwarz.</p>" +
+      '<label>Animationen <select id="motionStyle"><option value="film">Filmisch</option><option value="short">Kurz</option></select></label>',
   );
+  $("#motionStyle").value = shortMotion ? "short" : "film";
+  $("#motionStyle").onchange = ({ target }) => {
+    shortMotion = target.value === "short";
+    localStorage.motion = target.value;
+    display.motion(shortMotion);
+  };
   skins.forEach((s, i) =>
     click("skin" + i, () => {
       skin = i;
@@ -179,7 +203,7 @@ function chooseSkin() {
     }),
   );
 }
-function home() {
+function home(view = "home") {
   clearTimeout(timer);
   talk.close();
   mode = "home";
@@ -188,9 +212,16 @@ function home() {
   c = replay([]);
   color = "w";
   waitingCode = null;
+  watching = null;
+  display.spectator(false);
   display.skins(skin, skin);
+  display.motion(shortMotion);
+  $("#endingBanner").hidden = true;
   display.draw(c);
-  display.view("home", false);
+  display.view(
+    ["film", "stadium", "stands", "top"].includes(view) ? view : "home",
+    false,
+  );
   if (code) return preview();
   render(
     "<h1>Partie starten</h1>" +
@@ -198,6 +229,7 @@ function home() {
       btn("online", "Online spielen", "primary large", "globe-2") +
       btn("invite", "Freunde einladen", "", "link-2") +
       btn("bots", "Gegen Bots", "", "bot") +
+      btn("watch", "Zuschauen", "", "eye") +
       btn("skins", "Figuren · " + skins[skin].name, "link", "palette"),
   );
   bindModes(panel, (f) => {
@@ -214,6 +246,7 @@ function home() {
   click("online", () => authorize("join"));
   click("invite", () => authorize("invite"));
   click("bots", botsMenu);
+  click("watch", watchList);
 }
 async function preview() {
   const original = code;
@@ -309,12 +342,18 @@ function startBot(i) {
   game = {
     w: user?.name || "Du",
     b: bots[i],
+    ws: skin,
+    bs:
+      (skin + 1 + Math.floor(Math.random() * (skins.length - 1))) %
+      skins.length,
     format,
     wt: formats[format].time,
     bt: formats[format].time,
     stamp: Date.now(),
     moves: [],
   };
+  display.skins(game.ws, game.bs);
+  display.motion(shortMotion || game.format === "bullet");
   display.view("reset", false);
   display.draw(c);
   playing();
@@ -418,8 +457,177 @@ async function ranking(f) {
     target.textContent = e.message;
   }
 }
-for (const id of ["reset", "top", "flip"])
+for (const id of ["reset", "top", "flip", "film", "stadium"])
   click(id, () => display.view(id, color === "b"));
+click("boardSkin", chooseSkin);
+click("stands", () => display.view("stands"));
+
+let watching;
+function watchList() {
+  watching = { busy: false };
+  mode = "watchlist";
+  display.spectator(false);
+  render(
+    '<h1>Live-Partien</h1><p role="status">Partien werden geladen …</p>' +
+      btn("watchExit", "Zurück", "link"),
+  );
+  click("watchExit", home);
+  refreshWatch();
+}
+function watchGame(id) {
+  watching = { id, busy: false };
+  mode = "watch";
+  display.spectator(true);
+  render(
+    "<h1>Tribüne</h1><p>Partie wird geladen …</p>" +
+      btn("watchExit", "Zur Live-Liste", "link"),
+  );
+  click("watchExit", watchList);
+  refreshWatch();
+}
+function renderWatchList(list) {
+  const match = list
+    .map((game, i) =>
+      btn(
+        "match" + i,
+        "<span>" +
+          game.w +
+          " <small>gegen</small> " +
+          game.b +
+          "</span><small>" +
+          formatLabel(game.format) +
+          "</small>",
+        "watch-match",
+      ),
+    )
+    .join("");
+  render(
+    '<h1>Live-Partien</h1><div class="watch-list">' +
+      (match || "<p>Momentan läuft keine öffentliche Online-Partie.</p>") +
+      "</div>" +
+      btn("watchExit", "Zurück", "link"),
+  );
+  click("watchExit", home);
+  list.forEach(({ id }, i) => click("match" + i, () => watchGame(id)));
+}
+function renderWatchGame(state) {
+  const g = state.game;
+  const player = (side, label) =>
+    '<div class="player"><b>' +
+    g[side] +
+    "<small>" +
+    label +
+    " · " +
+    g[side + "r"] +
+    ' Elo</small></b><span id="watch-' +
+    side +
+    '" class="clock"></span></div>';
+  const final =
+    g.result === "d" ? "Remis" : g.result ? g[g.result] + " gewinnt" : "";
+  render(
+    '<div class="row"><h2>Tribüne</h2><small>' +
+      (g.result ? "Beendet" : "Live") +
+      "</small></div>" +
+      "<p>" +
+      formatLabel(g.format) +
+      "</p>" +
+      player("b", "Schwarz") +
+      player("w", "Weiß") +
+      "<p>" +
+      (g.result
+        ? final + " · " + g.reason
+        : (state.position.inCheck() ? "Schach · " : "") +
+          g[state.position.turn()] +
+          " ist am Zug") +
+      "</p>" +
+      btn("watchExit", "Zur Live-Liste", "link"),
+  );
+  click("watchExit", watchList);
+  tickWatch();
+}
+async function refreshWatch() {
+  const state = watching;
+  if (!state || state.busy || state.game?.result) return;
+  state.busy = true;
+  const started = Date.now();
+  try {
+    const data = await (state.id
+      ? request("watchGame", { id: state.id })
+      : request("liveGames"));
+    if (watching !== state) return;
+    if (!state.id) {
+      state.error = false;
+      const key = JSON.stringify(data.list);
+      if (key !== state.key) {
+        state.key = key;
+        renderWatchList(data.list);
+      }
+      return;
+    }
+    const before = state.game;
+    const g = data.game;
+    state.offset = data.now - (started + Date.now()) / 2;
+    if (
+      before?.revision === g.revision &&
+      before.result === g.result &&
+      !state.error
+    )
+      return;
+    state.error = false;
+    state.game = g;
+    state.position = replay(g.moves);
+    const move = state.position.history({ verbose: true }).at(-1);
+    // Keep an active camera angle when updates arrive, including after a reconnect.
+    if (!before) {
+      display.skins(g.ws, g.bs);
+      display.motion(shortMotion || g.format === "bullet");
+      display.view("stands");
+    }
+    display.draw(
+      state.position,
+      null,
+      move,
+      g.moves.length === before?.moves.length + 1 ? move : null,
+    );
+    renderWatchGame(state);
+  } catch (error) {
+    if (watching !== state) return;
+    if (state.id && error.message === "Partie nicht verfügbar.") {
+      render(
+        "<h2>Partie nicht verfügbar</h2>" +
+          btn("watchExit", "Zur Live-Liste", "link"),
+      );
+      click("watchExit", watchList);
+      state.game = { result: true };
+    } else {
+      state.key = undefined;
+      if (!state.error)
+        toast("Live-Verbindung unterbrochen. Erneuter Versuch …");
+      state.error = true;
+    }
+  } finally {
+    state.busy = false;
+  }
+}
+function tickWatch() {
+  const g = watching?.game;
+  if (mode !== "watch" || !g?.format) return;
+  for (const side of ["w", "b"]) {
+    const clock = $("#watch-" + side);
+    const running = !g.result && watching.position.turn() === side;
+    const elapsed = running
+      ? Math.max(0, Date.now() + watching.offset - g.stamp)
+      : 0;
+    const seconds = Math.max(0, Math.ceil((g[side + "t"] - elapsed) / 1000));
+    clock.textContent =
+      g.format === "unlimited"
+        ? "∞"
+        : Math.floor(seconds / 60) +
+          ":" +
+          String(seconds % 60).padStart(2, "0");
+    clock.classList.toggle("active", running);
+  }
+}
 function search() {
   mode = "search";
   render(
@@ -451,7 +659,11 @@ async function sync(action = "poll", move) {
     if (d.game || d.searching || (d.invitation && !code))
       format = d.game?.format || d.format;
     account(d.user);
-    if (mode === "training" || (before !== game && action === "poll")) return;
+    if (
+      ["training", "watchlist", "watch"].includes(mode) ||
+      (before !== game && action === "poll")
+    )
+      return;
     if (!user && mode === "search") home();
     offline = false;
     if (action === "logout" || !user) {
@@ -477,6 +689,7 @@ async function sync(action = "poll", move) {
         display.view("reset", color === "b");
       }
       display.skins(game.ws, game.bs);
+      display.motion(shortMotion || game.format === "bullet");
       display.draw(c, null, last, animate ? last : null);
       if (g.result) finish(g.result, g.reason);
       else playing();
@@ -602,53 +815,101 @@ function tick() {
   }
   if (left(c.turn()) <= 0 && mode === "training") finish(...timeout(c));
 }
-function finish(result, reason) {
+function finish(result, reason, cinematic = true) {
   talk.close();
   dialog.close();
   clearTimeout(timer);
   mode = "result";
   const delta = color === "w" ? game.delta : -game.delta;
-  render(
-    icon(result === "d" ? "minus" : result === color ? "trophy" : "crown") +
-      "<h1>" +
-      (result === "d" ? "Remis" : result === color ? "Sieg!" : "Niederlage") +
-      "</h1><p>" +
-      reason +
-      "</p>" +
-      (game.rated
-        ? "<h2>" +
-          user.ratings[game.format].rating +
-          " Elo (" +
-          (delta > 0 ? "+" : "") +
-          delta +
-          ")</h2>"
-        : "<p>" + formatLabel() + " · Ohne Elo</p>") +
-      (last
-        ? btn("review", "Partieanalyse", "primary large")
-        : "<p>Keine Züge zur Analyse.</p>") +
-      btn("again", "Neue Partie", last ? "" : "primary large"),
-    "result",
-  );
-  if (last)
-    click("review", () => {
-      mode = "review";
-      review(panel, display, c.history({ verbose: true }), () => {
-        display.draw(c, null, last);
-        finish(result, reason);
+  const banner = $("#endingBanner");
+  banner.hidden = true;
+  banner.classList.remove("raised");
+  const title =
+    result === "d"
+      ? "Remis"
+      : reason === "Zeit abgelaufen"
+        ? color === result
+          ? "Gewonnen auf Zeit"
+          : "Verloren auf Zeit"
+        : color === result
+          ? "Gewonnen"
+          : "Verloren";
+  const present = () => {
+    if (mode !== "result") return;
+    if (cinematic) {
+      banner.textContent = reason === "Patt" ? "Remis durch Patt" : title;
+      banner.hidden = false;
+      requestAnimationFrame(() => {
+        if (!banner.hidden) banner.classList.add("raised");
       });
-    });
-  click("again", home);
+    }
+    render(
+      icon(result === "d" ? "minus" : result === color ? "trophy" : "crown") +
+        "<h1>" +
+        title +
+        "</h1><p>" +
+        reason +
+        "</p>" +
+        (game.rated
+          ? "<h2>" +
+            user.ratings[game.format].rating +
+            " Elo (" +
+            (delta > 0 ? "+" : "") +
+            delta +
+            ")</h2>"
+          : "<p>" + formatLabel() + " · Ohne Elo</p>") +
+        (last
+          ? btn("review", "Partieanalyse", "primary large")
+          : "<p>Keine Züge zur Analyse.</p>") +
+        btn("again", "Neue Partie", last ? "" : "primary large"),
+      "result",
+    );
+    if (last)
+      click("review", () => {
+        mode = "review";
+        banner.hidden = true;
+        review(panel, display, c.history({ verbose: true }), () => {
+          display.draw(c, null, last);
+          finish(result, reason, false);
+        });
+      });
+    click("again", home);
+  };
+  if (cinematic && display.ending(c, { result, reason, color }, present)) {
+    render("<p>" + reason + "</p>", "result-pending");
+  } else {
+    present();
+  }
+}
+function canMove() {
+  return (
+    ["online", "training"].includes(mode) &&
+    c.turn() === color &&
+    left(color) > 0
+  );
+}
+function movesTo(from, to) {
+  return from
+    ? c.moves({ square: from, verbose: true }).filter((move) => move.to === to)
+    : [];
+}
+function startDrag(from) {
+  if (
+    !canMove() ||
+    c.get(from)?.color !== color ||
+    !c.moves({ square: from }).length
+  )
+    return false;
+  selected = from;
+  display.draw(c, selected, last);
+  return true;
+}
+function drop(from, to) {
+  if (selected === from && movesTo(from, to).length) tap(to);
 }
 function tap(s) {
-  if (
-    !["online", "training"].includes(mode) ||
-    c.turn() !== color ||
-    left(color) <= 0
-  )
-    return;
-  const options = selected
-    ? c.moves({ square: selected, verbose: true }).filter((m) => m.to === s)
-    : [];
+  if (!canMove()) return;
+  const options = movesTo(selected, s);
   if (options.length) {
     const from = selected;
     selected = null;
@@ -692,12 +953,19 @@ function botMove(m) {
   if (c.turn() === "b" && mode === "training")
     timer = setTimeout(
       () => botMove(choose(c.fen(), difficulty)),
-      650 + Math.random() * 400,
+      (last.captured && game.format !== "bullet" ? 850 : 650) +
+        Math.random() * 400,
     );
 }
-home();
+home(entry.get("view"));
 sync();
-setInterval(tick, 200);
+setInterval(() => {
+  tick();
+  tickWatch();
+}, 200);
+setInterval(() => {
+  if (!document.hidden && watching) refreshWatch();
+}, 900);
 setInterval(() => {
   if (
     (mode === "search" || mode === "waiting" || mode === "online") &&
@@ -706,6 +974,7 @@ setInterval(() => {
     sync();
 }, 700);
 document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && watching) refreshWatch();
   if (
     !document.hidden &&
     ["search", "online", "waiting", "home"].includes(mode)

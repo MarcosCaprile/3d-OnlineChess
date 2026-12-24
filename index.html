@@ -32,13 +32,64 @@
   <main>
     <section>
       <div id="board" aria-label="Schachbrett"></div>
-      <div id="camera">
-        <button id="reset" title="Perspektive zurücksetzen">
-          <i data-lucide="rotate-ccw"></i></button
-        ><button id="top" title="Draufsicht">
-          <i data-lucide="grid-2x2"></i></button
-        ><button id="flip" title="Brett drehen">
+      <div id="endingBanner" role="status" hidden></div>
+      <div id="camera" role="toolbar" aria-label="Brettansicht">
+        <button
+          id="reset"
+          type="button"
+          aria-label="3D-Ansicht"
+          title="3D-Ansicht"
+        >
+          <i data-lucide="rotate-ccw"></i>
+        </button>
+        <button
+          id="top"
+          type="button"
+          aria-label="2D-Draufsicht"
+          title="2D-Draufsicht"
+        >
+          <i data-lucide="grid-2x2"></i>
+        </button>
+        <button
+          id="flip"
+          type="button"
+          aria-label="Brett drehen"
+          title="Brett drehen"
+        >
           <i data-lucide="flip-vertical-2"></i>
+        </button>
+        <button
+          id="film"
+          type="button"
+          aria-label="Kinoansicht"
+          title="Kinoansicht"
+        >
+          <i data-lucide="camera"></i>
+        </button>
+        <button
+          id="stadium"
+          type="button"
+          aria-label="Stadion von außen"
+          title="Stadion von außen"
+        >
+          <i data-lucide="expand"></i>
+        </button>
+        <button
+          id="stands"
+          type="button"
+          aria-label="Zur Tribünenperspektive"
+          title="Tribünenperspektive"
+          hidden
+        >
+          <i data-lucide="armchair"></i>
+        </button>
+        <button
+          id="boardSkin"
+          type="button"
+          aria-label="Figuren-Set wählen"
+          title="Figuren-Set wählen"
+        >
+          <i data-lucide="palette"></i>
         </button>
       </div>
     </section>
