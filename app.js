@@ -1,4 +1,4 @@
-import { formats, skins } from "./settings.js";
+import { formats, skins, spectatorReactions } from "./settings.js";
 import { chat } from "./chat.js";
 import { review } from "./review.js";
 import { board } from "./board.js";
@@ -207,6 +207,7 @@ function home(view = "home") {
   clearTimeout(timer);
   talk.close();
   mode = "home";
+  clearWatchEffects();
   game = null;
   selected = last = null;
   c = replay([]);
@@ -463,9 +464,16 @@ click("boardSkin", chooseSkin);
 click("stands", () => display.view("stands"));
 
 let watching;
+const visitor = crypto.randomUUID();
+function clearWatchEffects() {
+  $("#tribuneReactions").replaceChildren();
+  $("#endingBanner").hidden = true;
+  $("#endingBanner").classList.remove("raised");
+}
 function watchList() {
   watching = { busy: false };
   mode = "watchlist";
+  clearWatchEffects();
   display.spectator(false);
   render(
     '<h1>Live-Partien</h1><p role="status">Partien werden geladen …</p>' +
@@ -477,6 +485,7 @@ function watchList() {
 function watchGame(id) {
   watching = { id, busy: false };
   mode = "watch";
+  clearWatchEffects();
   display.spectator(true);
   render(
     "<h1>Tribüne</h1><p>Partie wird geladen …</p>" +
@@ -540,10 +549,88 @@ function renderWatchGame(state) {
           g[state.position.turn()] +
           " ist am Zug") +
       "</p>" +
+      (g.result
+        ? ""
+        : '<div class="tribune-menu" role="group" aria-label="Tribünenreaktionen">' +
+          Object.entries(spectatorReactions)
+            .map(
+              ([key, { icon, label }]) =>
+                '<button type="button" class="reaction-button" id="react-' +
+                key +
+                '" aria-label="' +
+                label +
+                '" title="' +
+                label +
+                '">' +
+                icon +
+                "</button>",
+            )
+            .join("") +
+          "</div>") +
       btn("watchExit", "Zur Live-Liste", "link"),
   );
   click("watchExit", watchList);
+  if (!g.result)
+    for (const reaction of Object.keys(spectatorReactions))
+      click("react-" + reaction, () => sendReaction(state, reaction));
   tickWatch();
+}
+async function sendReaction(state, reaction) {
+  if (watching !== state || state.game?.result || state.sendingReaction) return;
+  if (Date.now() < (state.reactionAfter ?? 0)) return;
+  state.sendingReaction = true;
+  state.reactionAfter = Date.now() + 1800;
+  try {
+    const { accepted } = await request("spectatorReaction", {
+      id: state.id,
+      reaction,
+      visitor,
+    });
+    if (watching !== state) return;
+    if (!accepted) toast("Reaktion gerade nicht verfügbar.");
+    refreshWatch();
+  } catch {
+    if (watching === state) toast("Reaktion konnte nicht gesendet werden.");
+  } finally {
+    state.sendingReaction = false;
+  }
+}
+function showWatchReactions(state, reactions) {
+  const previous = state.reactionCursor;
+  const layer = $("#tribuneReactions");
+  for (const { seq, reaction } of reactions) {
+    if (seq <= (state.reactionCursor ?? 0)) continue;
+    state.reactionCursor = seq;
+    const emote = spectatorReactions[reaction];
+    if (previous === undefined || !emote) continue;
+    if (layer.childElementCount >= 3) layer.firstElementChild.remove();
+    const bubble = document.createElement("span");
+    bubble.className = "tribune-reaction";
+    bubble.textContent = emote.icon;
+    layer.append(bubble);
+    setTimeout(() => bubble.remove(), 2200);
+  }
+  state.reactionCursor ??= 0;
+}
+function showWatchMate(state, game) {
+  if (game.reason !== "Schachmatt" || !state.position.isCheckmate()) return;
+  display.ending(
+    state.position,
+    {
+      result: game.result,
+      reason: game.reason,
+      color: game.result,
+    },
+    () => {
+      if (watching !== state) return;
+      const banner = $("#endingBanner");
+      banner.textContent = game[game.result] + " gewinnt";
+      banner.hidden = false;
+      requestAnimationFrame(() => {
+        if (watching === state) banner.classList.add("raised");
+      });
+    },
+  );
 }
 async function refreshWatch() {
   const state = watching;
@@ -567,6 +654,7 @@ async function refreshWatch() {
     const before = state.game;
     const g = data.game;
     state.offset = data.now - (started + Date.now()) / 2;
+    showWatchReactions(state, data.reactions ?? []);
     if (
       before?.revision === g.revision &&
       before.result === g.result &&
@@ -590,6 +678,7 @@ async function refreshWatch() {
       g.moves.length === before?.moves.length + 1 ? move : null,
     );
     renderWatchGame(state);
+    if (g.result && !before?.result) showWatchMate(state, g);
   } catch (error) {
     if (watching !== state) return;
     if (state.id && error.message === "Partie nicht verfügbar.") {

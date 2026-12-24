@@ -460,8 +460,7 @@ export function board(onTap, onDragStart, onDrop) {
     }
     position();
     const inEnding = cinematic && now >= cinematic.start;
-    const topDown =
-      inPlan() && !inEnding && (!studio || studio.type === "board");
+    let topDown = inPlan() && !inEnding && (!studio || studio.type === "board");
     if (inEnding) {
       const shot = cinematic;
       shot.sequence ??= ending(scene, shot.kings, shot.attackers, shot.options);
@@ -470,6 +469,13 @@ export function board(onTap, onDragStart, onDrop) {
       if (t >= 0.69 && !shot.signaled) {
         shot.signaled = true;
         shot.reveal();
+      }
+      if (spectator && t === 1) {
+        shot.sequence.dispose();
+        cinematic = null;
+        shadowsDirty = true;
+        topDown = inPlan();
+        position();
       }
     } else if (studio) {
       studioCamera(camera, studio.point, studio.type, yaw);
@@ -923,6 +929,11 @@ export function board(onTap, onDragStart, onDrop) {
     draw,
     view,
     spectator(enabled) {
+      if (spectator && !enabled && cinematic) {
+        cinematic.sequence?.dispose();
+        cinematic = null;
+        paint();
+      }
       spectator = enabled;
       if (!enabled) {
         orbitZoom = 1;

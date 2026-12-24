@@ -177,12 +177,12 @@ test("guests can follow only public games without changing game state", async ()
       '["e2e4"]',
     );
 
-  const guest = async (action, id) => {
+  const guest = async (action, id, fields) => {
     const response = await api(
       new Request("https://test/api", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, id }),
+        body: JSON.stringify({ action, id, ...fields }),
       }),
       db,
     );
@@ -201,6 +201,58 @@ test("guests can follow only public games without changing game state", async ()
     assert.equal(Object.hasOwn(game, field), false);
   assert.ok((await guest("watchGame", privateGame)).error);
   assert.ok((await guest("watchGame", "invalid")).error);
+  const viewer = { visitor: crypto.randomUUID(), reaction: "applause" };
+  assert.equal(
+    (await guest("spectatorReaction", privateGame, viewer)).accepted,
+    false,
+  );
+  assert.equal(
+    (await guest("spectatorReaction", expired, viewer)).accepted,
+    false,
+  );
+  assert.ok(
+    (
+      await guest("spectatorReaction", live, {
+        ...viewer,
+        reaction: "invented",
+      })
+    ).error,
+  );
+  assert.equal((await guest("spectatorReaction", live, viewer)).accepted, true);
+  assert.equal(
+    (await guest("spectatorReaction", live, viewer)).accepted,
+    false,
+  );
+  const updated = await guest("watchGame", live);
+  assert.deepEqual(updated.game, game);
+  assert.deepEqual(updated.reactions, [{ seq: 1, reaction: "applause" }]);
+  assert.equal(
+    (
+      await guest("spectatorReaction", live, {
+        visitor: crypto.randomUUID(),
+        reaction: "cheer",
+      })
+    ).accepted,
+    true,
+  );
+  storage
+    .prepare(
+      "UPDATE games SET result='b',reason='Schachmatt',moves=? WHERE id=?",
+    )
+    .run('["f2f3","e7e5","g2g4","d8h4"]', live);
+  const mated = await guest("watchGame", live);
+  assert.equal(mated.game.reason, "Schachmatt");
+  assert.ok(replay(mated.game.moves).isCheckmate());
+  assert.equal(mated.game.result, "b");
+  assert.equal(
+    (
+      await guest("spectatorReaction", live, {
+        ...viewer,
+        visitor: crypto.randomUUID(),
+      })
+    ).accepted,
+    false,
+  );
   const timed = (await guest("watchGame", expired)).game;
   assert.equal(timed.result, "w");
   assert.equal(timed.bt, 0);

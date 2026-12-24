@@ -1,4 +1,4 @@
-import { formats, skins } from "./settings.js";
+import { formats, skins, spectatorReactions } from "./settings.js";
 import { replay, outcome, timeout, elo } from "./rules.js";
 const random = () => crypto.randomUUID();
 const bytes = (s) => new TextEncoder().encode(s);
@@ -60,6 +60,8 @@ export async function api(req, db) {
     skin = 0,
     invite,
     body,
+    reaction,
+    visitor,
   } = JSON.parse(raw);
   const sid =
     req.headers.get("cookie")?.match(/(?:^|; *)rochade=([a-f0-9-]+)/)?.[1] ||
@@ -145,6 +147,38 @@ export async function api(req, db) {
     ).all();
     return send({ list: results });
   }
+  if (action === "spectatorReaction") {
+    if (
+      typeof id !== "string" ||
+      !/^[0-9a-f-]{36}$/.test(id) ||
+      typeof visitor !== "string" ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(visitor) ||
+      typeof reaction !== "string" ||
+      !Object.hasOwn(spectatorReactions, reaction)
+    )
+      return fail("Ungültige Reaktion.");
+    const [, inserted] = await db.batch([
+      q("DELETE FROM spectator_reactions WHERE stamp<=?", now - 12000),
+      q(
+        "INSERT INTO spectator_reactions(game,visitor,reaction,stamp) " +
+          "SELECT id,?,?,? FROM games WHERE id=? AND rated=1 AND result IS NULL " +
+          "AND (format='unlimited' OR stamp + CASE WHEN json_array_length(moves)%2=0 THEN wt ELSE bt END > ?) " +
+          "AND NOT EXISTS (SELECT 1 FROM spectator_reactions WHERE game=games.id AND visitor=? AND stamp>?) " +
+          "AND (SELECT count(*) FROM spectator_reactions WHERE game=games.id AND stamp>?) < 12",
+        visitor,
+        reaction,
+        now,
+        id,
+        now,
+        visitor,
+        now - 1700,
+        now - 8000,
+      ),
+    ]);
+    return send({
+      accepted: Boolean(inserted.meta?.changes ?? inserted.changes),
+    });
+  }
   if (action === "watchGame") {
     if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id))
       return fail("Partie nicht verfügbar.");
@@ -163,7 +197,12 @@ export async function api(req, db) {
       [game.result, game.reason] = timeout(replay(game.moves));
       game[clock] = 0;
     }
-    return send({ game });
+    const { results: reactions } = await q(
+      "SELECT seq,reaction FROM spectator_reactions WHERE game=? AND stamp>? ORDER BY seq",
+      id,
+      now - 8000,
+    ).all();
+    return send({ game, reactions });
   }
   if (action === "preview") {
     const host =

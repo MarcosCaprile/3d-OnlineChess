@@ -15,3 +15,9 @@ export const skins = [
   { name: "Feuer & Wasser", theme: "elements", w: "#ff7338", b: "#388bff" },
   { name: "Wald", theme: "forest", w: "#d0df83", b: "#245f47" },
 ];
+
+export const spectatorReactions = {
+  applause: { icon: "👏", label: "Applaus" },
+  cheer: { icon: "🎉", label: "Jubel" },
+  surprise: { icon: "😮", label: "Überraschung" },
+};

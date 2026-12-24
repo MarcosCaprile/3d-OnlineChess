@@ -927,3 +927,56 @@ select {
   flex-direction: column;
   text-align: left;
 }
+
+.tribune-menu {
+  display: flex;
+  gap: 8px;
+  margin-block: 0.6em;
+}
+.tribune-menu .reaction-button {
+  flex: 0 0 44px;
+  min-height: 44px;
+  padding: 3px;
+  font-size: 1.22rem;
+}
+#tribuneReactions {
+  position: absolute;
+  z-index: 2;
+  right: max(4%, 52px);
+  bottom: 8%;
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  pointer-events: none;
+}
+.tribune-reaction {
+  display: grid;
+  place-items: center;
+  inline-size: 44px;
+  block-size: 44px;
+  border: 1px solid #e8bb7377;
+  border-radius: 50%;
+  background: #10233adc;
+  font-size: 1.3rem;
+  animation: tribune-emote 2.2s ease-out both;
+}
+@keyframes tribune-emote {
+  0% {
+    opacity: 0;
+    transform: translateY(9px) scale(0.82);
+  }
+  14%,
+  72% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tribune-reaction {
+    animation: none;
+  }
+}

@@ -6,6 +6,14 @@ export function database(path = ":memory:") {
     db.exec(readFileSync("drizzle/0000_chess.sql", "utf8"));
   if (!db.prepare("SELECT name FROM sqlite_master WHERE name='messages'").get())
     db.exec(readFileSync("drizzle/0001_modes.sql", "utf8"));
+  if (
+    !db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE name='spectator_reactions'",
+      )
+      .get()
+  )
+    db.exec(readFileSync("drizzle/0002_spectator_reactions.sql", "utf8"));
   return {
     prepare(sql) {
       const stmt = db.prepare(sql);
