@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="de">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Rochade – 3D-Schach</title>
+  <body>
+    <main>
+      <h1>Rochade</h1>
+      <p><a id="play" href="https://rochade-3d-chess.marcos-scm.chatgpt.site/">Rochade spielen</a></p>
+    </main>
+    <script>
+      const game = new URL(document.getElementById("play").href);
+      const entry = new URLSearchParams(location.search);
+      for (const key of ["invite", "set", "view"]) {
+        const value = entry.get(key);
+        if (value) game.searchParams.set(key, value);
+      }
+      location.replace(game.href);
+    </script>
+  </body>
+</html>
